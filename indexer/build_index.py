@@ -6,7 +6,7 @@
 Pipeline (documents are streamed, never all held in memory):
   pass 1  JSONL -> tokens -> lexicon (in RAM, it is small) + docs.jsonl + forward_index.jsonl
   pass 2  forward_index.jsonl -> inverted_index.jsonl   (external sort-merge)
-  pass 3  inverted_index.jsonl -> barrels/              (Stage 3, one streaming pass)
+  pass 3  inverted_index.jsonl -> barrels/              (Stage 3)
 """
 
 import argparse
@@ -37,8 +37,7 @@ def _peak_memory_mb():
 
 
 def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
-          make_barrels: bool = True,
-          barrel_target_bytes: int = config.DEFAULT_BARREL_TARGET_BYTES) -> dict:
+          barrel_bytes: int = config.BARREL_TARGET_BYTES) -> dict:
     os.makedirs(out_dir, exist_ok=True)
     path = lambda name: os.path.join(out_dir, name)
     skip_stats = Counter()
@@ -66,12 +65,8 @@ def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
                                batch_docs=batch_docs, tmp_dir=out_dir)
     t2 = time.perf_counter()
 
-    # ---------------- pass 3: barrels (Stage 3)
-    num_barrels = 0
-    if make_barrels:
-        manifest = build_barrels(out_dir, vocab_size=len(lexicon), target_bytes=barrel_target_bytes)
-        num_barrels = manifest["num_barrels"]
-    t3 = time.perf_counter()
+    # ---------------- pass 3: barrels (barrel_bytes=0 skips this step)
+    barrels = build_barrels(out_dir, barrel_bytes)["starts"] if barrel_bytes else []
 
     stats = {
         "input": os.path.abspath(input_path),
@@ -89,10 +84,8 @@ def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
         "inverted_runs_merged": inv["runs"],
         "seconds_pass1_lexicon_forward": round(t1 - t0, 2),
         "seconds_pass2_inverted": round(t2 - t1, 2),
-        "barrels": num_barrels,
-        "barrel_target_bytes": barrel_target_bytes if make_barrels else None,
-        "seconds_pass3_barrels": round(t3 - t2, 2),
-        "seconds_total": round(t3 - t0, 2),
+        "barrels": len(barrels),                                  # number of barrels written
+        "seconds_total": round(time.perf_counter() - t0, 2),      # now includes pass 3
         "peak_memory_mb": _peak_memory_mb(),
         "file_sizes_mb": {
             name: round(os.path.getsize(path(name)) / 1e6, 3)
@@ -112,15 +105,12 @@ def main(argv=None):
     ap.add_argument("--limit", type=int, default=None, help="index only the first N valid documents")
     ap.add_argument("--batch-docs", type=int, default=5000,
                     help="documents per in-memory batch when building the inverted index")
-    ap.add_argument("--barrel-mb", type=float,
-                    default=config.DEFAULT_BARREL_TARGET_BYTES / (1024 * 1024),
-                    help="approximate size of one barrel in MB (default: %(default).0f)")
-    ap.add_argument("--no-barrels", action="store_true", help="skip pass 3 (barrels)")
+    ap.add_argument("--barrel-mb", type=float, default=config.BARREL_TARGET_BYTES / 2**20,
+                    help="size of one barrel in MB, 0 = no barrels (default: %(default).0f)")
     args = ap.parse_args(argv)
 
     stats = build(args.input, args.out, limit=args.limit, batch_docs=args.batch_docs,
-                  make_barrels=not args.no_barrels,
-                  barrel_target_bytes=int(args.barrel_mb * 1024 * 1024))
+                  barrel_bytes=int(args.barrel_mb * 2**20))       # MB -> bytes
     print(json.dumps(stats, indent=2))
 
 

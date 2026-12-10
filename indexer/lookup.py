@@ -41,17 +41,15 @@ def main(argv=None):
     ap.add_argument("--and", dest="and_words", nargs="+", help="docs containing ALL these words")
     ap.add_argument("--doc", type=int, help="show a document by internal id")
     ap.add_argument("--show", type=int, default=5, help="max documents to print")
-    ap.add_argument("--use-barrels", action="store_true",
-                    help="read postings through the Stage 3 barrels instead of inverted_index.jsonl")
+    ap.add_argument("--use-barrels", action="store_true", help="read postings from the barrels (Stage 3)")
     args = ap.parse_args(argv)
 
     p = lambda name: os.path.join(args.index_dir, name)
     lexicon = Lexicon.load(p(config.LEXICON_FILE))
     docs = DocStoreReader(p(config.DOCS_FILE), p(config.DOCS_OFFSETS_FILE))
-    if args.use_barrels:
-        inverted = BarrelReader(args.index_dir)
-    else:
-        inverted = InvertedIndexReader(p(config.INVERTED_FILE), p(config.INVERTED_OFFSETS_FILE))
+    # BarrelReader has the same methods as InvertedIndexReader, so the rest of the code is unchanged
+    inverted = BarrelReader(args.index_dir) if args.use_barrels else \
+        InvertedIndexReader(p(config.INVERTED_FILE), p(config.INVERTED_OFFSETS_FILE))
 
     if args.doc is not None:
         d = docs.get(args.doc)
@@ -80,10 +78,6 @@ def main(argv=None):
         for doc_id in result[:args.show]:
             d = docs.get(doc_id)
             print(f"   doc {doc_id:>6}  {d['id']}  {d['title'][:70]}")
-
-    if args.use_barrels:
-        print(f"barrels loaded: {inverted.loaded_barrel_ids()}")
-    inverted.close()
 
 
 if __name__ == "__main__":
