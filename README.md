@@ -1,10 +1,11 @@
-# Search Engine — Stage 2 Indexing System
+# Search Engine — Stage 2 Indexing + Stage 3 Barrels
 
-This repository contains the Stage 2 implementation of the CS-250 Data Structures and Algorithms project. It transforms arXiv metadata into the three core structures required by the search engine:
+This repository contains the Stage 2 (indexing) and Stage 3 (barrels) implementations of the CS-250 Data Structures and Algorithms project. It transforms arXiv metadata into the core structures required by the search engine:
 
 - a lexicon that assigns a stable integer ID to every term;
-- a forward index that records the terms present in each document; and
-- an inverted index that provides efficient term-to-document lookup.
+- a forward index that records the terms present in each document;
+- an inverted index that provides efficient term-to-document lookup; and
+- barrels that split the inverted index into small files, so a query only loads what it needs.
 
 The implementation uses Python's standard library only. Indexes are stored as plain JSONL and binary-offset files; no database or external indexing framework is used.
 
@@ -41,6 +42,7 @@ The project currently provides:
 data/
   sample_arxiv.jsonl       Reproducible 402-document test corpus
 indexer/
+  barrels.py               Stage 3: barrel builder, BarrelReader and verifier
   build_index.py           Index construction command-line entry point
   config.py                File names and indexing defaults
   corpus.py                Corpus validation and random-access document store
@@ -50,8 +52,10 @@ indexer/
   lookup.py                Index inspection command-line utility
   tokenizer.py             Text and category tokenization
 tests/
-  test_indexing.py         Unit and integration tests
+  test_indexing.py         Stage 2 unit and integration tests
+  test_barrels.py          Stage 3 barrel tests
 tools/
+  benchmark_barrels.py     Lookup time: monolithic index vs barrels
   make_sample_data.py      Deterministic sample-corpus generator
   make_subset.py           Evenly sampled 75,000-document corpus generator
 ```
@@ -89,7 +93,7 @@ python -m unittest discover -s tests -v
 Expected result:
 
 ```text
-Ran 22 tests
+Ran 31 tests
 OK
 ```
 
@@ -103,13 +107,13 @@ After downloading `arxiv-metadata-oai-snapshot.json`, create a subset evenly dis
 python tools/make_subset.py --input arxiv-metadata-oai-snapshot.json --output data/arxiv_subset_75k.jsonl --count 75000
 ```
 
-Build the complete Stage 2 index:
+Build the complete index (lexicon, forward index, inverted index and barrels):
 
 ```bash
 python -m indexer.build_index --input data/arxiv_subset_75k.jsonl --out index_data
 ```
 
-The `--limit` option can restrict a build to the first N valid documents, while `--batch-docs` controls the number of documents inverted in each in-memory batch.
+The `--limit` option can restrict a build to the first N valid documents, `--batch-docs` controls the number of documents inverted in each in-memory batch, and `--barrel-mb` sets the barrel size (`0` skips barrels).
 
 ## Index representation
 
@@ -121,6 +125,7 @@ The build produces the following files:
 | `forward_index.jsonl` | Stores the word IDs and field statistics for every document |
 | `inverted_index.jsonl` | Stores a sorted posting list for every word ID |
 | `inverted.offsets.bin` | Stores a 64-bit byte offset for each posting list |
+| `barrels/` | Stage 3 barrel files, their offset tables and `barrels.json` |
 | `docs.jsonl` | Stores searchable document metadata and text |
 | `docs.offsets.bin` | Stores a 64-bit byte offset for each document |
 | `build_stats.json` | Records corpus counts, skipped records, timings, and output sizes |
@@ -168,9 +173,32 @@ For P postings and R sorted runs, the merge requires O(P log R) time. Memory usa
 
 Binary offset tables map a word ID or document ID to its byte position in the corresponding JSONL file. This allows one seek and one line read instead of scanning or loading the entire index.
 
+## Barrels (Stage 3)
+
+The inverted index is split into **barrels** so a query only reads the small files it needs.
+Barrel *b* holds the posting lists of word IDs in `[starts[b], starts[b+1])`; the barrel of a
+word is found by binary search, O(log B). A barrel is closed once it reaches a target size
+(8 MB by default), so barrels are about equal in size even though common words have long lists.
+
+Files in `index_data/barrels/`: `barrels.json` (start ID of every barrel), and for each barrel
+`barrel_NNNN.jsonl` (posting lines) plus `barrel_NNNN.offsets.bin` (offset of each word's line).
+Each barrel uses the Stage 2 format, so `InvertedIndexReader` is reused to read it.
+
+- **Build:** one streaming pass over `inverted_index.jsonl`, run automatically as pass 3 of
+  `build_index` (`--barrel-mb N` sets the size, `--barrel-mb 0` skips it). O(P) time, memory for one barrel.
+- **Read:** `BarrelReader` keeps at most 8 barrels open (LRU), caches recent posting lists,
+  is thread-safe, and `postings_many` opens each barrel once per query.
+
+```bash
+python -m indexer.barrels build  --index-dir index_data --target-mb 8
+python -m indexer.barrels verify --index-dir index_data
+python -m indexer.lookup --index-dir index_data --use-barrels --and data structures algorithms
+python tools/benchmark_barrels.py --index-dir index_data
+```
+
 ## Validation
 
-The test suite verifies:
+`tests/test_indexing.py` (Stage 2) verifies:
 
 - token normalization, category handling, and stop-word retention;
 - lexicon ID uniqueness, density, stability, and serialization;
@@ -182,6 +210,9 @@ The test suite verifies:
 - equality of all `(document, word)` relationships in the forward and inverted indexes;
 - deterministic output across different batch sizes; and
 - forced multi-run k-way merging.
+
+`tests/test_barrels.py` (Stage 3) checks contiguous ranges, size balance, equality with the
+inverted index for every word, LRU eviction, the word cache, one barrel load per query, and thread safety.
 
 ## Measured results
 
@@ -198,10 +229,8 @@ Generated indexes and the large source datasets are intentionally ignored by Git
 
 ## Preparation for later stages
 
-The Stage 2 representation is designed to support the remaining search-engine stages:
-
-- posting lists can be divided into barrels by word-ID range;
+- barrels are in place; the search stage should read posting lists through `BarrelReader`;
 - field frequencies and first positions are already available for ranking;
 - document dates are stored in ordinal form for recency scoring;
-- `Lexicon`, `InvertedIndexReader`, and `DocStoreReader` provide reusable lookup interfaces; and
+- `Lexicon`, `InvertedIndexReader`, `BarrelReader`, and `DocStoreReader` provide reusable lookup interfaces; and
 - category tokens retain the notation required for category-aware queries.

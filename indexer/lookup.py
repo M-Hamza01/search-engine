@@ -3,6 +3,7 @@
     python -m indexer.lookup --index-dir index_data --word algebraic
     python -m indexer.lookup --index-dir index_data --and data structures algorithms
     python -m indexer.lookup --index-dir index_data --doc 0
+    python -m indexer.lookup --index-dir index_data --use-barrels --and data structures algorithms
 
 ``--and`` is only a tiny demonstration that the indices work: it intersects the
 sorted posting lists of the query words.  The real search/ranking comes in later stages.
@@ -12,6 +13,7 @@ import argparse
 import os
 
 from . import config
+from .barrels import BarrelReader
 from .corpus import DocStoreReader
 from .inverted_index import InvertedIndexReader
 from .lexicon import Lexicon
@@ -39,12 +41,15 @@ def main(argv=None):
     ap.add_argument("--and", dest="and_words", nargs="+", help="docs containing ALL these words")
     ap.add_argument("--doc", type=int, help="show a document by internal id")
     ap.add_argument("--show", type=int, default=5, help="max documents to print")
+    ap.add_argument("--use-barrels", action="store_true", help="read postings from the barrels (Stage 3)")
     args = ap.parse_args(argv)
 
     p = lambda name: os.path.join(args.index_dir, name)
     lexicon = Lexicon.load(p(config.LEXICON_FILE))
     docs = DocStoreReader(p(config.DOCS_FILE), p(config.DOCS_OFFSETS_FILE))
-    inverted = InvertedIndexReader(p(config.INVERTED_FILE), p(config.INVERTED_OFFSETS_FILE))
+    # BarrelReader has the same methods as InvertedIndexReader, so the rest of the code is unchanged
+    inverted = BarrelReader(args.index_dir) if args.use_barrels else \
+        InvertedIndexReader(p(config.INVERTED_FILE), p(config.INVERTED_OFFSETS_FILE))
 
     if args.doc is not None:
         d = docs.get(args.doc)
