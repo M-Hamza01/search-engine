@@ -34,9 +34,9 @@ def main():
     p = lambda name: os.path.join(args.index_dir, name)
 
     with InvertedIndexReader(p(config.INVERTED_FILE), p(config.INVERTED_OFFSETS_FILE)) as mono, \
-            BarrelReader(args.index_dir, cache_words=0) as barrels:   # no cache: measure the disk
+            BarrelReader(args.index_dir, max_cached_postings=0) as barrels:   # no cache: measure the disk
         rng = random.Random(42)                                        # same queries every run
-        print("%d barrels\nwords  monolithic ms  barrels ms" % len(barrels.starts))
+        print("%d barrels\nwords  monolithic ms  barrels ms" % barrels.manifest["num_barrels"])
         for n in (1, 2, 3, 5):
             queries = [[rng.randrange(barrels.vocab_size) for _ in range(n)] for _ in range(args.queries)]
             mono_ms = average_ms(lambda q: [mono.postings(w) for w in q], queries)

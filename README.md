@@ -182,12 +182,12 @@ word is found by binary search, O(log B). A barrel is closed once it reaches a t
 
 Files in `index_data/barrels/`: `barrels.json` (start ID of every barrel), and for each barrel
 `barrel_NNNN.jsonl` (posting lines) plus `barrel_NNNN.offsets.bin` (offset of each word's line).
-Each barrel uses the Stage 2 format, so `InvertedIndexReader` is reused to read it.
+The posting lines use the Stage 2 JSONL format. `BarrelReader` uses the local offsets to seek to a posting list.
 
 - **Build:** one streaming pass over `inverted_index.jsonl`, run automatically as pass 3 of
   `build_index` (`--barrel-mb N` sets the size, `--barrel-mb 0` skips it). O(P) time, memory for one barrel.
 - **Read:** `BarrelReader` keeps at most 8 barrels open (LRU), caches recent posting lists,
-  is thread-safe, and `postings_many` opens each barrel once per query.
+  is thread-safe, and groups terms by barrel for multi-term queries.
 
 ```bash
 python -m indexer.barrels build  --index-dir index_data --target-mb 8

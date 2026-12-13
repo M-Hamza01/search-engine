@@ -28,9 +28,10 @@ MISSING_OFFSET = 2**64 - 1
 
 # ------------------------------------------------------------- barrels (Stage 3)
 BARRELS_DIR = "barrels"                      # sub-folder of the index folder that holds the barrels
-BARRELS_MANIFEST = "barrels.json"            # first word id of every barrel + vocabulary size
+BARRELS_MANIFEST = "barrels.json"            # barrel ranges, sizes and vocabulary metadata
 BARREL_FILE = "barrel_{:04d}.jsonl"          # posting lines of one barrel (same format as inverted_index.jsonl)
 BARREL_OFFSETS = "barrel_{:04d}.offsets.bin" # uint64 byte offset of each word's line inside its barrel
 BARREL_TARGET_BYTES = 8 * 1024 * 1024        # a barrel is closed once it reaches ~8 MB
 MAX_OPEN_BARRELS = 8                         # at most this many barrels are kept loaded (LRU)
-CACHE_WORDS = 10_000                         # posting lists of the most recently used words kept in RAM
+DEFAULT_MAX_CACHED_POSTINGS = 100_000       # total postings kept in the word cache
+BARRELS_FORMAT_VERSION = 1
