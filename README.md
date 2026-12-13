@@ -191,6 +191,8 @@ The posting lines use the Stage 2 JSONL format. `BarrelReader` uses the local of
 
 ```bash
 python -m indexer.barrels build  --index-dir index_data --target-mb 8
+python -m indexer.barrels info --index-dir index_data
+python -m indexer.barrels get --index-dir index_data data structures
 python -m indexer.barrels verify --index-dir index_data
 python -m indexer.lookup --index-dir index_data --use-barrels --and data structures algorithms
 python tools/benchmark_barrels.py --index-dir index_data

@@ -468,6 +468,26 @@ def _cmd_verify(args) -> None:
     print("Barrel postings match the inverted index.")
 
 
+def _cmd_get(args) -> None:
+    from .lexicon import Lexicon
+    from .tokenizer import tokenize
+    lexicon = Lexicon.load(os.path.join(args.index_dir, config.LEXICON_FILE))
+    with BarrelReader(args.index_dir, load_whole_barrel=args.whole) as reader:
+        tokens = [t for w in args.words for t in tokenize(w)]
+        ids = {t: lexicon.get(t) for t in tokens}
+        known = [i for i in ids.values() if i is not None]
+        t0 = time.perf_counter()
+        found = reader.postings_many(known)
+        ms = (time.perf_counter() - t0) * 1000
+        for token, wid in ids.items():
+            if wid is None:
+                print("'%s': not in lexicon" % token)
+            else:
+                print("'%s': word_id=%d  barrel=%d  document frequency=%d"
+                      % (token, wid, reader.barrel_of(wid), len(found[wid])))
+        print("\nlookup took %.2f ms; barrels loaded: %s" % (ms, reader.loaded_barrel_ids()))
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description="Build and inspect inverted-index barrels.")
     sub = ap.add_subparsers(dest="command", required=True)
@@ -486,6 +506,12 @@ def main(argv=None) -> None:
     p = sub.add_parser("verify", help="compare barrels with the inverted index")
     p.add_argument("--index-dir", default="index_data")
     p.set_defaults(func=_cmd_verify)
+
+    p = sub.add_parser("get", help="look up words through the barrels")
+    p.add_argument("--index-dir", default="index_data")
+    p.add_argument("words", nargs="+")
+    p.add_argument("--whole", action="store_true", help="load whole barrels into RAM")
+    p.set_defaults(func=_cmd_get)
 
     args = ap.parse_args(argv)
     args.func(args)
