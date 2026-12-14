@@ -76,6 +76,9 @@ def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
     barrels = build_barrels(out_dir, barrel_bytes)["starts"] if barrel_bytes else []
 
     # ---------------- pass 4: word vectors for semantic search (optional)
+    for name in (config.SEMANTIC_VOCAB_FILE, config.SEMANTIC_VECTORS_FILE):
+        if os.path.exists(path(name)):
+            os.remove(path(name))           # vectors of an older build point at stale word ids
     semantic = build_vectors(out_dir, glove_path) if glove_path else {}
 
     stats = {
