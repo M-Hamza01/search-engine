@@ -41,16 +41,19 @@ class Searcher:
             self.inverted = InvertedIndexReader(p(config.INVERTED_FILE), p(config.INVERTED_OFFSETS_FILE))
         self.docs = DocStoreReader(p(config.DOCS_FILE), p(config.DOCS_OFFSETS_FILE))
 
+    def query_terms(self, query: str) -> dict:
+        """{word_id: weight} of the query words found in the lexicon (each weighs 1)."""
+        return {wid: 1.0 for wid in (self.lexicon.get(t) for t in tokenize(query)) if wid is not None}
+
     def scores(self, query: str) -> dict:
-        """{doc_id: BM25F score} for every document containing at least one query word."""
-        word_ids = [wid for wid in dict.fromkeys(self.lexicon.get(t) for t in tokenize(query))
-                    if wid is not None]
+        """{doc_id: BM25F score} for every document containing at least one query term."""
         k1, b, w = config.BM25_K1, config.BM25_B, config.FIELD_WEIGHTS
         lengths, avg_len, n = self.lengths, self.avg_len, self.n_docs
         scores = {}
-        for postings in map(self.inverted.postings, word_ids):
+        for word_id, weight in self.query_terms(query).items():
+            postings = self.inverted.postings(word_id)
             df = len(postings)
-            idf = math.log(1 + (n - df + 0.5) / (df + 0.5))
+            idf = weight * math.log(1 + (n - df + 0.5) / (df + 0.5))
             for doc_id, t, a, ab, c, _pos in postings:
                 tf = w[0] * t + w[1] * a + w[2] * ab + w[3] * c
                 norm = k1 * (1 - b + b * lengths[doc_id] / avg_len)
