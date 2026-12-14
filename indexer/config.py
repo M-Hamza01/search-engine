@@ -37,3 +37,9 @@ MAX_OPEN_BARRELS = 8                         # at most this many barrels are kep
 DEFAULT_MAX_CACHED_POSTINGS = 100_000       # total postings kept in the word cache
 BARRELS_FORMAT_VERSION = 1
 
+
+# ------------------------------------------------------------- ranking (Stage 4)
+# BM25F: a word's tf is summed over fields with these weights before saturation.
+FIELD_WEIGHTS = (3.0, 2.0, 1.0, 2.0)          # title, authors, abstract, categories
+BM25_K1 = 1.2
+BM25_B = 0.75
