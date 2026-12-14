@@ -2,6 +2,7 @@
 
     python -m indexer.search --index-dir index_data dark matter halo
     python -m indexer.search --index-dir index_data --top 20 graph neural networks
+    python -m indexer.search --index-dir index_data --semantic tumour growth
 
 A document matches if it contains ANY query word; documents containing more of the
 words (and rarer ones, in the title, ...) score higher, so the best results come first.
@@ -98,11 +99,16 @@ def main(argv=None):
     ap.add_argument("query", nargs="+")
     ap.add_argument("--index-dir", default="index_data")
     ap.add_argument("--top", type=int, default=10, help="number of results to print")
+    ap.add_argument("--semantic", action="store_true", help="also match words related in meaning (GloVe)")
     args = ap.parse_args(argv)
 
     query = " ".join(args.query)
     with Searcher(args.index_dir) as s:
-        total, results = s.search(query, args.top)
+        if args.semantic:
+            related = [f"{s.lexicon.id_to_word[wid]} ({weight:.2f})"
+                       for wid, weight in s.query_terms(query, semantic=True).items() if weight < 1]
+            print("related words: " + (", ".join(related) or "none"))
+        total, results = s.search(query, args.top, args.semantic)
         print(f"{total} matching documents for {query!r}")
         for rank, (score, d) in enumerate(results, 1):
             print(f"{rank:>3}. {score:6.2f}  {d['id']:<18} {d['title'][:80]}")
