@@ -5,3 +5,4 @@ arxiv-metadata-oversnapshot.json
 __pycache__/
 *.pyc
 *.tmp
+embeddings/
