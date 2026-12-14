@@ -1,0 +1,72 @@
+"""Ranked search (Stage 4): BM25F over the per-field term frequencies in the postings.
+
+A document matches if it contains ANY query word; documents containing more of the
+words (and rarer ones, in the title, ...) score higher, so the best results come first.
+For each query word  score += idf * tf' * (k1 + 1) / (tf' + k1 * (1 - b + b * len / avg_len))
+where tf' is the field-weighted term frequency (config.FIELD_WEIGHTS).
+"""
+
+import heapq
+import math
+import os
+from array import array
+
+from . import config
+from .barrels import BarrelReader, barrels_dir
+from .corpus import DocStoreReader
+from .inverted_index import InvertedIndexReader
+from .lexicon import Lexicon
+from .tokenizer import tokenize
+
+
+class Searcher:
+    def __init__(self, index_dir: str):
+        p = lambda name: os.path.join(index_dir, name)
+        lengths_path = p(config.DOC_LENGTHS_FILE)
+        if not os.path.exists(lengths_path):
+            raise FileNotFoundError(f"{lengths_path} missing: rebuild the index with indexer.build_index")
+        self.lexicon = Lexicon.load(p(config.LEXICON_FILE))
+        self.lengths = array("I")
+        with open(lengths_path, "rb") as f:
+            self.lengths.frombytes(f.read())
+        self.n_docs = len(self.lengths)
+        self.avg_len = (sum(self.lengths) / self.n_docs) if self.n_docs else 0.0
+        if os.path.isdir(barrels_dir(index_dir)):
+            self.inverted = BarrelReader(index_dir)
+        else:
+            self.inverted = InvertedIndexReader(p(config.INVERTED_FILE), p(config.INVERTED_OFFSETS_FILE))
+        self.docs = DocStoreReader(p(config.DOCS_FILE), p(config.DOCS_OFFSETS_FILE))
+
+    def scores(self, query: str) -> dict:
+        """{doc_id: BM25F score} for every document containing at least one query word."""
+        word_ids = [wid for wid in dict.fromkeys(self.lexicon.get(t) for t in tokenize(query))
+                    if wid is not None]
+        k1, b, w = config.BM25_K1, config.BM25_B, config.FIELD_WEIGHTS
+        lengths, avg_len, n = self.lengths, self.avg_len, self.n_docs
+        scores = {}
+        for postings in map(self.inverted.postings, word_ids):
+            df = len(postings)
+            idf = math.log(1 + (n - df + 0.5) / (df + 0.5))
+            for doc_id, t, a, ab, c, _pos in postings:
+                tf = w[0] * t + w[1] * a + w[2] * ab + w[3] * c
+                norm = k1 * (1 - b + b * lengths[doc_id] / avg_len)
+                scores[doc_id] = scores.get(doc_id, 0.0) + idf * tf * (k1 + 1) / (tf + norm)
+        return scores
+
+    def search(self, query: str, top: int = 10) -> tuple:
+        """``(number of matching docs, [(score, document dict), ...])``, best ``top`` first."""
+        scores = self.scores(query)
+        # ties broken by lower doc id so results are deterministic
+        best = heapq.nsmallest(top, scores.items(), key=lambda kv: (-kv[1], kv[0]))
+        return len(scores), [(score, self.docs.get(doc_id)) for doc_id, score in best]
+
+    def close(self) -> None:
+        self.inverted.close()
+        self.docs.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
