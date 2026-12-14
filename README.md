@@ -50,10 +50,12 @@ indexer/
   inverted_index.py        External sort-merge and posting-list reader
   lexicon.py               Term-to-ID and ID-to-term mappings
   lookup.py                Index inspection command-line utility
+  search.py                Stage 4: BM25F ranked search
   tokenizer.py             Text and category tokenization
 tests/
   test_indexing.py         Stage 2 unit and integration tests
   test_barrels.py          Stage 3 barrel tests
+  test_search.py           Stage 4 ranking tests
 tools/
   benchmark_barrels.py     Lookup time: monolithic index vs barrels
   make_sample_data.py      Deterministic sample-corpus generator
@@ -82,6 +84,7 @@ Inspect a posting list and perform an AND query:
 ```bash
 python -m indexer.lookup --index-dir index_data_sample --word coisotropic
 python -m indexer.lookup --index-dir index_data_sample --and voting election preference
+python -m indexer.search --index-dir index_data_sample coisotropic poisson
 ```
 
 Run the complete automated test suite:
@@ -93,7 +96,7 @@ python -m unittest discover -s tests -v
 Expected result:
 
 ```text
-Ran 31 tests
+Ran 34 tests
 OK
 ```
 
@@ -128,6 +131,7 @@ The build produces the following files:
 | `barrels/` | Stage 3 barrel files, their offset tables and `barrels.json` |
 | `docs.jsonl` | Stores searchable document metadata and text |
 | `docs.offsets.bin` | Stores a 64-bit byte offset for each document |
+| `doc_lengths.bin` | Stores the 32-bit token count of each document (BM25 length normalization) |
 | `build_stats.json` | Records corpus counts, skipped records, timings, and output sizes |
 
 Each forward-index entry has the form:
@@ -198,6 +202,38 @@ python -m indexer.lookup --index-dir index_data --use-barrels --and data structu
 python tools/benchmark_barrels.py --index-dir index_data
 ```
 
+## Ranked search (Stage 4)
+
+`indexer/search.py` ranks every document that contains at least one query word with **BM25F**.
+For each query word, the per-field term frequencies stored in the posting are combined with field
+weights (title 3, authors 2, abstract 1, categories 2) and then saturated and length-normalized:
+
+```text
+score += idf * tf' * (k1 + 1) / (tf' + k1 * (1 - b + b * doc_length / avg_doc_length))
+idf    = ln(1 + (N - df + 0.5) / (df + 0.5)),   k1 = 1.2,  b = 0.75
+```
+
+Documents that contain more of the query words, rarer words, or words in the title therefore come
+first. Posting lists are read through `BarrelReader`; document lengths come from `doc_lengths.bin`,
+so scoring never touches `docs.jsonl`. The top *k* are selected with a heap in O(C log k) for C
+candidates, and only those *k* documents are read from the document store.
+
+```bash
+python -m indexer.search --index-dir index_data dark matter halo
+python -m indexer.search --index-dir index_data --top 20 quantum error correction
+```
+
+Example on the 75,000-document index:
+
+```text
+3956 matching documents for 'dark matter halo'
+  1.  22.12  astro-ph/9708235   Microlensing implications for halo dark matter
+  2.  21.95  1908.10858         Dark matter and no dark matter: On the halo mass of NGC 1052
+  3.  21.93  astro-ph/9610249   The Flattened Dark Matter Halo of NGC 4244
+```
+
+Indexes built before Stage 4 have no `doc_lengths.bin`; rebuild them with `indexer.build_index`.
+
 ## Validation
 
 `tests/test_indexing.py` (Stage 2) verifies:
@@ -216,6 +252,9 @@ python tools/benchmark_barrels.py --index-dir index_data
 `tests/test_barrels.py` (Stage 3) checks contiguous ranges, size balance, equality with the
 inverted index for every word, LRU eviction, the word cache, one barrel load per query, and thread safety.
 
+`tests/test_search.py` (Stage 4) checks that title hits outrank abstract hits, non-matching documents
+are excluded, scores are in descending order, the top-k limit holds, and unknown words return nothing.
+
 ## Measured results
 
 The following results were obtained from the included sample and the real 75,000-document subset:
@@ -231,8 +270,8 @@ Generated indexes and the original arXiv download are intentionally ignored by G
 
 ## Preparation for later stages
 
-- barrels are in place; the search stage should read posting lists through `BarrelReader`;
-- field frequencies and first positions are already available for ranking;
+- ranked search reads posting lists through `BarrelReader`;
+- first abstract positions are stored but not yet used in ranking;
 - document dates are stored in ordinal form for recency scoring;
 - `Lexicon`, `InvertedIndexReader`, `BarrelReader`, and `DocStoreReader` provide reusable lookup interfaces; and
 - category tokens retain the notation required for category-aware queries.
