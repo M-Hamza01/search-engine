@@ -99,7 +99,7 @@ OK
 
 ## Full 75,000-document build
 
-The evaluation corpus is derived from the [Cornell University arXiv metadata dataset](https://www.kaggle.com/datasets/Cornell-University/arxiv), distributed under CC0 1.0. The original dataset and generated 75,000-record subset are excluded from Git because of their size.
+The evaluation corpus is derived from the [Cornell University arXiv metadata dataset](https://www.kaggle.com/datasets/Cornell-University/arxiv), distributed under CC0 1.0. The repository includes the [75,000-record evaluation corpus](data/arxiv_subset_75k.jsonl). The original download is excluded from Git.
 
 After downloading `arxiv-metadata-oai-snapshot.json`, create a subset evenly distributed across the source file:
 
@@ -227,7 +227,7 @@ The following results were obtained from the included sample and the real 75,000
 
 For the full build, all 75,000 records were accepted: zero malformed, invalid, or duplicate records were reported. The forward and inverted pair counts were identical, providing an additional consistency check.
 
-Generated indexes and the large source datasets are intentionally ignored by Git. They can be reproduced using the commands above.
+Generated indexes and the original arXiv download are intentionally ignored by Git. They can be reproduced using the commands above.
 
 ## Preparation for later stages
 
