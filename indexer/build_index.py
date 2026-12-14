@@ -14,6 +14,7 @@ import json
 import os
 import statistics
 import time
+from array import array
 from collections import Counter
 
 from . import config
@@ -44,6 +45,7 @@ def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
     lexicon = Lexicon()
     abstract_word_counts = []
     total_tokens = 0
+    doc_lengths = array("I")
 
     # ---------------- pass 1: lexicon + document store + forward index
     t0 = time.perf_counter()
@@ -52,11 +54,14 @@ def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
         for doc in iter_documents(input_path, limit=limit, stats=skip_stats):
             n_tokens, entries = analyze_document(doc, lexicon)
             docs.add(doc, n_tokens)
+            doc_lengths.append(n_tokens)
             forward.write(doc.doc_id, n_tokens, entries)
             abstract_word_counts.append(len(tokenize(doc.abstract)))
             total_tokens += n_tokens
         n_docs, forward_entries = forward.documents, forward.entries
     lexicon.save(path(config.LEXICON_FILE))
+    with open(path(config.DOC_LENGTHS_FILE), "wb") as f:
+        doc_lengths.tofile(f)
     t1 = time.perf_counter()
 
     # ---------------- pass 2: inverted index

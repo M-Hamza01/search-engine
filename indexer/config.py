@@ -4,6 +4,7 @@
 LEXICON_FILE = "lexicon.json"                 # {"word": word_id, ...}
 DOCS_FILE = "docs.jsonl"                      # one JSON document record per line
 DOCS_OFFSETS_FILE = "docs.offsets.bin"        # uint64 byte offset of each docs.jsonl line
+DOC_LENGTHS_FILE = "doc_lengths.bin"          # uint32 token count of each document (BM25 length norm)
 FORWARD_FILE = "forward_index.jsonl"          # one line per document
 INVERTED_FILE = "inverted_index.jsonl"        # one line per word, sorted by word_id
 INVERTED_OFFSETS_FILE = "inverted.offsets.bin"  # uint64 byte offset of each inverted line
@@ -35,3 +36,4 @@ BARREL_TARGET_BYTES = 8 * 1024 * 1024        # a barrel is closed once it reache
 MAX_OPEN_BARRELS = 8                         # at most this many barrels are kept loaded (LRU)
 DEFAULT_MAX_CACHED_POSTINGS = 100_000       # total postings kept in the word cache
 BARRELS_FORMAT_VERSION = 1
+
