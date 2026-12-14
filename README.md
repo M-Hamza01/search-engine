@@ -1,11 +1,12 @@
-# Search Engine — Stage 2 Indexing + Stage 3 Barrels
+# Search Engine — Stage 2 Indexing, Stage 3 Barrels + Stage 4 Search
 
-This repository contains the Stage 2 (indexing) and Stage 3 (barrels) implementations of the CS-250 Data Structures and Algorithms project. It transforms arXiv metadata into the core structures required by the search engine:
+This repository contains the Stage 2 (indexing), Stage 3 (barrels) and Stage 4 (search) implementations of the CS-250 Data Structures and Algorithms project. It transforms arXiv metadata into the core structures required by the search engine:
 
 - a lexicon that assigns a stable integer ID to every term;
 - a forward index that records the terms present in each document;
-- an inverted index that provides efficient term-to-document lookup; and
-- barrels that split the inverted index into small files, so a query only loads what it needs.
+- an inverted index that provides efficient term-to-document lookup;
+- barrels that split the inverted index into small files, so a query only loads what it needs; and
+- ranked (BM25F) and semantic (GloVe query expansion) search over the index.
 
 The implementation uses Python's standard library only. Indexes are stored as plain JSONL and binary-offset files; no database or external indexing framework is used.
 
@@ -50,10 +51,13 @@ indexer/
   inverted_index.py        External sort-merge and posting-list reader
   lexicon.py               Term-to-ID and ID-to-term mappings
   lookup.py                Index inspection command-line utility
+  embeddings.py            Stage 4: GloVe word vectors and nearest-neighbour search
+  search.py                Stage 4: BM25F ranked and semantic search
   tokenizer.py             Text and category tokenization
 tests/
   test_indexing.py         Stage 2 unit and integration tests
   test_barrels.py          Stage 3 barrel tests
+  test_search.py           Stage 4 ranking and semantic search tests
 tools/
   benchmark_barrels.py     Lookup time: monolithic index vs barrels
   make_sample_data.py      Deterministic sample-corpus generator
@@ -82,6 +86,7 @@ Inspect a posting list and perform an AND query:
 ```bash
 python -m indexer.lookup --index-dir index_data_sample --word coisotropic
 python -m indexer.lookup --index-dir index_data_sample --and voting election preference
+python -m indexer.search --index-dir index_data_sample coisotropic poisson
 ```
 
 Run the complete automated test suite:
@@ -93,7 +98,7 @@ python -m unittest discover -s tests -v
 Expected result:
 
 ```text
-Ran 31 tests
+Ran 38 tests
 OK
 ```
 
@@ -128,6 +133,8 @@ The build produces the following files:
 | `barrels/` | Stage 3 barrel files, their offset tables and `barrels.json` |
 | `docs.jsonl` | Stores searchable document metadata and text |
 | `docs.offsets.bin` | Stores a 64-bit byte offset for each document |
+| `doc_lengths.bin` | Stores the 32-bit token count of each document (BM25 length normalization) |
+| `semantic_vocab.bin`, `semantic_vectors.bin` | GloVe vectors of lexicon words (only with `--glove`) |
 | `build_stats.json` | Records corpus counts, skipped records, timings, and output sizes |
 
 Each forward-index entry has the form:
@@ -198,6 +205,86 @@ python -m indexer.lookup --index-dir index_data --use-barrels --and data structu
 python tools/benchmark_barrels.py --index-dir index_data
 ```
 
+## Ranked search (Stage 4)
+
+`indexer/search.py` ranks every document that contains at least one query word with **BM25F**.
+For each query word, the per-field term frequencies stored in the posting are combined with field
+weights (title 3, authors 2, abstract 1, categories 2) and then saturated and length-normalized:
+
+```text
+score += idf * tf' * (k1 + 1) / (tf' + k1 * (1 - b + b * doc_length / avg_doc_length))
+idf    = ln(1 + (N - df + 0.5) / (df + 0.5)),   k1 = 1.2,  b = 0.75
+```
+
+Documents that contain more of the query words, rarer words, or words in the title therefore come
+first. Posting lists are read through `BarrelReader`; document lengths come from `doc_lengths.bin`,
+so scoring never touches `docs.jsonl`. The top *k* are selected with a heap in O(C log k) for C
+candidates, and only those *k* documents are read from the document store.
+
+```bash
+python -m indexer.search --index-dir index_data dark matter halo
+python -m indexer.search --index-dir index_data --top 20 quantum error correction
+```
+
+Example on the 75,000-document index:
+
+```text
+3956 matching documents for 'dark matter halo'
+  1.  22.12  astro-ph/9708235   Microlensing implications for halo dark matter
+  2.  21.95  1908.10858         Dark matter and no dark matter: On the halo mass of NGC 1052
+  3.  21.93  astro-ph/9610249   The Flattened Dark Matter Halo of NGC 4244
+```
+
+Indexes built before Stage 4 have no `doc_lengths.bin`; rebuild them with `indexer.build_index`.
+
+## Semantic search (Stage 4)
+
+Exact-word search misses papers that use a different word for the same idea ("tumour" vs
+"tumor", "car" vs "vehicle"). Semantic search expands the query with words that are close in
+meaning according to pre-trained [GloVe](https://nlp.stanford.edu/projects/glove/) vectors
+(Wikipedia + Gigaword, 400k words, 100 dimensions, Public Domain Dedication and License).
+
+- **Build:** `indexer.embeddings` streams `glove.6B.100d.txt` straight out of the zip and keeps a
+  unit-length vector for every lexicon word that appears in at least 3 documents and at most 20%
+  of them (rarer words are mostly typos and LaTeX debris; more common ones carry no topic).
+- **Query:** the vectors of the query words are averaged, so the expansion follows the whole query
+  rather than each word alone. A brute-force cosine search over the kept vectors (one dot product
+  per word, O(V·d)) returns up to 8 related words with similarity ≥ 0.6. Each is added to the BM25F
+  query with weight 0.5 × similarity, so papers that use the exact query words still rank first and
+  related papers follow. Results are cached per query.
+
+GloVe is about 820 MB and is not stored in Git. Download it once into `embeddings/` (ignored by
+Git) from [Stanford](https://nlp.stanford.edu/data/glove.6B.zip) or its official
+[Hugging Face mirror](https://huggingface.co/stanfordnlp/glove/resolve/main/glove.6B.zip), then:
+
+```bash
+python -m indexer.build_index --input data/arxiv_subset_75k.jsonl --out index_data --glove embeddings/glove.6B.zip
+# or, for an index that is already built:
+python -m indexer.embeddings --glove embeddings/glove.6B.zip --index-dir index_data
+python -m indexer.search --index-dir index_data --semantic tumour growth
+```
+
+Example on the 75,000-document index. The exact query only finds the British spelling; semantic
+search also brings in papers that write "tumor":
+
+```text
+$ python -m indexer.search --index-dir index_data --top 5 --semantic tumour detection
+related words: tumor (0.40), tumors (0.34), malignant (0.33), prostate (0.33), diagnosis (0.33), lesion (0.32), brain (0.32), melanoma (0.32)
+5019 matching documents for 'tumour detection'
+  1.  21.35  2608.17254         Heterogeneity-Aware Deep Learning for Tumour Classification from Multiparametric
+  2.  21.07  2609.02411         The Diagnosis a Reporter Leaves Unspoken: Surfacing Frozen Tumor Features for Br
+  3.  17.87  2006.06249         Control of tumour growth distributions through kinetic methods
+  4.  16.84  2112.14320         Brain Tumor Classification by Cascaded Multiscale Multitask Learning Framework B
+  5.  15.69  1711.01468         Ensembles of Multiple Models and Architectures for Robust Brain Tumour Segmentat
+```
+
+**Limitations.** GloVe is trained on general text, so it knows everyday meanings rather than
+scientific ones: "dark matter" expands to "light", "bright", and "learning" to "teaching".
+Because those words get at most half weight, the top results stay relevant, but recall gains
+are largest for spelling variants and plain-language queries. The nearest-neighbour search is
+pure Python and takes about 0.3 s per query, compared with 20–45 ms for exact search.
+
+
 ## Validation
 
 `tests/test_indexing.py` (Stage 2) verifies:
@@ -216,6 +303,13 @@ python tools/benchmark_barrels.py --index-dir index_data
 `tests/test_barrels.py` (Stage 3) checks contiguous ranges, size balance, equality with the
 inverted index for every word, LRU eviction, the word cache, one barrel load per query, and thread safety.
 
+`tests/test_search.py` (Stage 4) checks that title hits outrank abstract hits, non-matching documents
+are excluded, scores are in descending order, the top-k limit holds, and unknown words return nothing.
+With a hand-written 3-dimensional vector file it also checks that only lexicon words get vectors, vectors
+are unit length, related words below the similarity threshold are not added, semantic search finds a
+document with a related word while exact matches stay first, and that rebuilding without `--glove`
+removes stale vectors.
+
 ## Measured results
 
 The following results were obtained from the included sample and the real 75,000-document subset:
@@ -225,14 +319,25 @@ The following results were obtained from the included sample and the real 75,000
 | Bundled sample | 402 | 305 | 21,858 | ~0.3 s |
 | Real arXiv subset | 75,000 | 228,294 | 8,266,452 | 67.62 s |
 
+Search on the 75,000-document index (Python 3.12, warm cache, `Searcher` loaded once in 1.3 s):
+
+| Query | Exact (BM25F) | Semantic |
+|---|---:|---:|
+| dark matter halo | 30 ms | 505 ms |
+| tumour detection | 22 ms | 355 ms |
+| neural network training | 41 ms | 361 ms |
+| quantum error correction | 43 ms | 377 ms |
+
+With `--glove`, the vector pass keeps 54,257 of the 228,294 lexicon words (100 dimensions, 21.7 MB).
+
 For the full build, all 75,000 records were accepted: zero malformed, invalid, or duplicate records were reported. The forward and inverted pair counts were identical, providing an additional consistency check.
 
 Generated indexes and the original arXiv download are intentionally ignored by Git. They can be reproduced using the commands above.
 
 ## Preparation for later stages
 
-- barrels are in place; the search stage should read posting lists through `BarrelReader`;
-- field frequencies and first positions are already available for ranking;
+- ranked search reads posting lists through `BarrelReader`;
+- first abstract positions are stored but not yet used in ranking;
 - document dates are stored in ordinal form for recency scoring;
 - `Lexicon`, `InvertedIndexReader`, `BarrelReader`, and `DocStoreReader` provide reusable lookup interfaces; and
 - category tokens retain the notation required for category-aware queries.

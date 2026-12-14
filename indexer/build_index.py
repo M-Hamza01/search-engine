@@ -7,6 +7,7 @@ Pipeline (documents are streamed, never all held in memory):
   pass 1  JSONL -> tokens -> lexicon (in RAM, it is small) + docs.jsonl + forward_index.jsonl
   pass 2  forward_index.jsonl -> inverted_index.jsonl   (external sort-merge)
   pass 3  inverted_index.jsonl -> barrels/              (Stage 3)
+  pass 4  GloVe file -> semantic_vectors.bin            (Stage 4, only with --glove)
 """
 
 import argparse
@@ -14,11 +15,13 @@ import json
 import os
 import statistics
 import time
+from array import array
 from collections import Counter
 
 from . import config
 from .barrels import build_barrels
 from .corpus import DocStoreWriter, iter_documents
+from .embeddings import build_vectors
 from .forward_index import ForwardIndexWriter, analyze_document
 from .inverted_index import build_inverted_index
 from .lexicon import Lexicon
@@ -37,13 +40,14 @@ def _peak_memory_mb():
 
 
 def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
-          barrel_bytes: int = config.BARREL_TARGET_BYTES) -> dict:
+          barrel_bytes: int = config.BARREL_TARGET_BYTES, glove_path=None) -> dict:
     os.makedirs(out_dir, exist_ok=True)
     path = lambda name: os.path.join(out_dir, name)
     skip_stats = Counter()
     lexicon = Lexicon()
     abstract_word_counts = []
     total_tokens = 0
+    doc_lengths = array("I")
 
     # ---------------- pass 1: lexicon + document store + forward index
     t0 = time.perf_counter()
@@ -52,11 +56,14 @@ def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
         for doc in iter_documents(input_path, limit=limit, stats=skip_stats):
             n_tokens, entries = analyze_document(doc, lexicon)
             docs.add(doc, n_tokens)
+            doc_lengths.append(n_tokens)
             forward.write(doc.doc_id, n_tokens, entries)
             abstract_word_counts.append(len(tokenize(doc.abstract)))
             total_tokens += n_tokens
         n_docs, forward_entries = forward.documents, forward.entries
     lexicon.save(path(config.LEXICON_FILE))
+    with open(path(config.DOC_LENGTHS_FILE), "wb") as f:
+        doc_lengths.tofile(f)
     t1 = time.perf_counter()
 
     # ---------------- pass 2: inverted index
@@ -67,6 +74,12 @@ def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
 
     # ---------------- pass 3: barrels (barrel_bytes=0 skips this step)
     barrels = build_barrels(out_dir, barrel_bytes)["starts"] if barrel_bytes else []
+
+    # ---------------- pass 4: word vectors for semantic search (optional)
+    for name in (config.SEMANTIC_VOCAB_FILE, config.SEMANTIC_VECTORS_FILE):
+        if os.path.exists(path(name)):
+            os.remove(path(name))           # vectors of an older build point at stale word ids
+    semantic = build_vectors(out_dir, glove_path) if glove_path else {}
 
     stats = {
         "input": os.path.abspath(input_path),
@@ -85,7 +98,8 @@ def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
         "seconds_pass1_lexicon_forward": round(t1 - t0, 2),
         "seconds_pass2_inverted": round(t2 - t1, 2),
         "barrels": len(barrels),                                  # number of barrels written
-        "seconds_total": round(time.perf_counter() - t0, 2),      # now includes pass 3
+        **semantic,
+        "seconds_total": round(time.perf_counter() - t0, 2),      # includes passes 3 and 4
         "peak_memory_mb": _peak_memory_mb(),
         "file_sizes_mb": {
             name: round(os.path.getsize(path(name)) / 1e6, 3)
@@ -107,10 +121,12 @@ def main(argv=None):
                     help="documents per in-memory batch when building the inverted index")
     ap.add_argument("--barrel-mb", type=float, default=config.BARREL_TARGET_BYTES / 2**20,
                     help="size of one barrel in MB, 0 = no barrels (default: %(default).0f)")
+    ap.add_argument("--glove", help="glove.6B.zip (or a GloVe .txt): also build vectors for semantic search")
     args = ap.parse_args(argv)
 
     stats = build(args.input, args.out, limit=args.limit, batch_docs=args.batch_docs,
-                  barrel_bytes=int(args.barrel_mb * 2**20))       # MB -> bytes
+                  barrel_bytes=int(args.barrel_mb * 2**20),       # MB -> bytes
+                  glove_path=args.glove)
     print(json.dumps(stats, indent=2))
 
 
