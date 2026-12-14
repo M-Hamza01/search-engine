@@ -15,18 +15,23 @@ Output (in the index folder):
 """
 
 import argparse
+import heapq
 import io
 import math
 import os
 import re
 import zipfile
 from array import array
-from typing import Iterator
+from itertools import repeat
+from operator import mul
+from typing import Iterator, List, Tuple
 
 from . import config
 from .lexicon import Lexicon
 
 _POSTING_HEAD = re.compile(rb'\{"w":(\d+),"df":(\d+)')
+# dot product: math.sumprod is C code (Python 3.12+), the fallback is about 5x slower
+_dot = getattr(math, "sumprod", lambda a, b: sum(map(mul, a, b)))
 
 
 def doc_freqs(index_dir: str) -> dict:
@@ -77,6 +82,41 @@ def build_vectors(index_dir: str, glove_path: str, member: str = config.GLOVE_ME
     with open(p(config.SEMANTIC_VECTORS_FILE), "wb") as f:
         vectors.tofile(f)
     return {"semantic_words": len(vocab), "semantic_dims": dims or 0}
+
+
+class WordVectors:
+    """Loaded vectors plus a brute-force nearest-neighbour search (cosine similarity)."""
+
+    def __init__(self, index_dir: str):
+        self.vocab, flat = array("I"), array("f")
+        with open(os.path.join(index_dir, config.SEMANTIC_VOCAB_FILE), "rb") as f:
+            self.vocab.frombytes(f.read())
+        with open(os.path.join(index_dir, config.SEMANTIC_VECTORS_FILE), "rb") as f:
+            flat.frombytes(f.read())
+        dims = len(flat) // len(self.vocab) if self.vocab else 0
+        self.rows = [flat[i * dims:(i + 1) * dims] for i in range(len(self.vocab))]
+        self.row_of = {wid: i for i, wid in enumerate(self.vocab)}
+        self._cache = {}   # (word ids, k, min_sim) -> neighbours; repeated queries are free
+
+    def neighbours(self, word_ids, k: int, min_sim: float) -> List[Tuple[int, float]]:
+        """Up to ``k`` (word_id, similarity) pairs closest to the average of the vectors of
+        ``word_ids``, best first, never one of ``word_ids`` itself.  Averaging keeps the
+        context of a multi-word query ("tumour detection" -> tumor, malignant, ...).
+        O(V * dims) per call: one dot product per stored word."""
+        rows = sorted({self.row_of[w] for w in word_ids if w in self.row_of})
+        key = (tuple(rows), k, min_sim)
+        if key not in self._cache:
+            best = []
+            if rows:
+                centre = [sum(col) for col in zip(*(self.rows[i] for i in rows))]
+                norm = math.sqrt(_dot(centre, centre)) or 1.0
+                sims = list(map(_dot, repeat([v / norm for v in centre]), self.rows))  # loop runs in C
+                for i in rows:
+                    sims[i] = -1.0                              # never return a query word
+                best = [(self.vocab[j], sims[j]) for j in heapq.nlargest(k, range(len(sims)), key=sims.__getitem__)
+                        if sims[j] >= min_sim]
+            self._cache[key] = best
+        return self._cache[key]
 
 
 def main(argv=None) -> None:
