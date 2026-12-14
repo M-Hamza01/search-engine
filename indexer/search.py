@@ -1,11 +1,15 @@
 """Ranked search (Stage 4): BM25F over the per-field term frequencies in the postings.
 
+    python -m indexer.search --index-dir index_data dark matter halo
+    python -m indexer.search --index-dir index_data --top 20 graph neural networks
+
 A document matches if it contains ANY query word; documents containing more of the
 words (and rarer ones, in the title, ...) score higher, so the best results come first.
 For each query word  score += idf * tf' * (k1 + 1) / (tf' + k1 * (1 - b + b * len / avg_len))
 where tf' is the field-weighted term frequency (config.FIELD_WEIGHTS).
 """
 
+import argparse
 import heapq
 import math
 import os
@@ -70,3 +74,21 @@ class Searcher:
     def __exit__(self, *exc):
         self.close()
 
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Ranked (BM25F) search over a built index.")
+    ap.add_argument("query", nargs="+")
+    ap.add_argument("--index-dir", default="index_data")
+    ap.add_argument("--top", type=int, default=10, help="number of results to print")
+    args = ap.parse_args(argv)
+
+    query = " ".join(args.query)
+    with Searcher(args.index_dir) as s:
+        total, results = s.search(query, args.top)
+        print(f"{total} matching documents for {query!r}")
+        for rank, (score, d) in enumerate(results, 1):
+            print(f"{rank:>3}. {score:6.2f}  {d['id']:<18} {d['title'][:80]}")
+
+
+if __name__ == "__main__":
+    main()
