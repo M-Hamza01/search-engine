@@ -29,6 +29,7 @@ import json
 import math
 import os
 import re
+import sys
 import threading
 import time
 from bisect import bisect_left, insort
@@ -77,6 +78,65 @@ _SENTENCE_RE = re.compile(r"[.;:!?()\[\]]\s")     # phrases never cross these
 _WEAK_ENDINGS = set("a an and are as at be by for from in is of on or that the this to we with".split())
 
 
+def process_memory_mb() -> dict:
+    """RAM of this process in MB: {"current": resident memory now, "peak": highest so far}.
+
+    Standard library only, so it works on the hosts we use: Linux (Render) reads
+    /proc/self/status, Windows asks the OS through ctypes, other systems only know the peak.
+    """
+    try:
+        if sys.platform.startswith("linux"):
+            fields = {}
+            with open("/proc/self/status", encoding="ascii") as f:
+                for line in f:
+                    key, _, value = line.partition(":")
+                    if key in ("VmRSS", "VmHWM"):              # resident now / high-water mark, in kB
+                        fields[key] = int(value.split()[0]) / 1024
+            return {"current": round(fields["VmRSS"], 1), "peak": round(fields["VmHWM"], 1)}
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            class Counters(ctypes.Structure):                  # PROCESS_MEMORY_COUNTERS
+                _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+                    (name, ctypes.c_size_t) for name in (
+                        "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                        "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage",
+                        "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage")]
+
+            k32 = ctypes.WinDLL("kernel32")
+            k32.GetCurrentProcess.restype = wintypes.HANDLE   # a 64-bit handle, not a C int
+            k32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+            c = Counters(cb=ctypes.sizeof(Counters))
+            if k32.K32GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(c), c.cb):
+                return {"current": round(c.WorkingSetSize / 2**20, 1), "peak": round(c.PeakWorkingSetSize / 2**20, 1)}
+        import resource                                        # macOS / other Unix: peak only
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        peak_mb = peak / 2**20 if sys.platform == "darwin" else peak / 1024
+        return {"current": round(peak_mb, 1), "peak": round(peak_mb, 1)}
+    except Exception:                                          # statistics must never break the API
+        return {"current": None, "peak": None}
+
+
+class _Timer:
+    """Running count, average and last duration of one kind of request (thread-safe)."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.count, self.total, self.last = 0, 0.0, 0.0
+
+    def add(self, seconds: float) -> None:
+        with self._lock:
+            self.count += 1
+            self.total += seconds
+            self.last = seconds
+
+    def summary(self) -> dict:
+        with self._lock:
+            avg = self.total / self.count if self.count else 0.0
+            return {"count": self.count, "avg_ms": round(avg * 1000, 1), "last_ms": round(self.last * 1000, 1)}
+
+
 def subject_of(categories: str) -> str:
     """'cs.GT econ.TH' -> 'Computer Science' (the primary category decides)."""
     archive = (categories.split() or ["physics"])[0].split(".")[0].lower()
@@ -118,6 +178,11 @@ class SearchEngine:
     """
 
     def __init__(self, index_dir: str):
+        started = time.perf_counter()
+        self.started_at = time.time()
+        # Live performance figures shown on the About page (GET /api/stats).
+        self.search_timer, self.suggest_timer = _Timer(), _Timer()
+        self.last_indexing = None                # {"documents", "ms"} of the latest upload
         path = lambda name: os.path.join(index_dir, name)
         self.index_dir = index_dir
         self.lexicon = Lexicon.load(path(config.LEXICON_FILE))
@@ -153,6 +218,7 @@ class SearchEngine:
                         self._publish(rec, self._analyze(rec))
         # Built once here rather than on the first keystroke, so no autocomplete request pays for it.
         self._refresh_words()
+        self.load_seconds = time.perf_counter() - started
 
     # ------------------------------------------------------------- bookkeeping
     @property
@@ -263,6 +329,7 @@ class SearchEngine:
                 "source": clean_text(item.get("source"))[:120] or "Uploaded document",
             })
         with self._upload_lock:                  # one upload at a time; searches keep running
+            started = time.perf_counter()
             entries = [self._analyze(rec) for rec in records]
             # Persist before publishing, so a document that is searchable also survives a restart.
             with open(self._added_path, "a", encoding="utf-8", newline="\n") as f:
@@ -273,7 +340,10 @@ class SearchEngine:
                 for rec, doc_entries in zip(records, entries):
                     self._publish(rec, doc_entries)
                 self._refresh_words()
-                return [self.document(i) for i in range(first, self.size)]
+                added = [self.document(i) for i in range(first, self.size)]
+            self.last_indexing = {"documents": len(records),
+                                  "ms": round((time.perf_counter() - started) * 1000, 1)}
+            return added
 
     # ----------------------------------------------------------------- search
     def _variants(self, word: str) -> list:
@@ -396,11 +466,14 @@ class SearchEngine:
             page = min(max(1, page), pages)
             results = [{"doc": self.document(d), "score": round(100 * s / top)}
                        for d, s in hits[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]]
+        elapsed = time.perf_counter() - start
+        self.search_timer.add(elapsed)
         return {
             "query": query, "total": len(hits), "page": page, "pages": pages,
             "results": results, "facets": facets, "base_total": len(base),
             "departments": departments, "terms": related, "partial": partial,
-            "elapsed": round(time.perf_counter() - start, 4),
+            "elapsed": round(elapsed, 4),
+            "memory_mb": process_memory_mb()["current"],   # shown next to the time on the results page
         }
 
     # ------------------------------------------------------------ suggestions
@@ -434,6 +507,14 @@ class SearchEngine:
         return f"{rec['title']}. {rec['abstract']}"
 
     def suggest(self, text: str, limit: int = 8) -> list:
+        """Timed wrapper: every keystroke's latency feeds the autocomplete statistics."""
+        start = time.perf_counter()
+        try:
+            return self._suggest(text, limit)
+        finally:
+            self.suggest_timer.add(time.perf_counter() - start)
+
+    def _suggest(self, text: str, limit: int) -> list:
         """Google-style completions taken from the text of the papers.
 
         The unfinished last word is completed and the phrase is extended with the words that
@@ -490,9 +571,20 @@ class SearchEngine:
             counts = dict.fromkeys(CATEGORIES, 0)
             for s in self._subject:
                 counts[s] += 1
-            return {"documents": self.size, "added": len(self._added), "vocabulary": len(self.lexicon),
+            data = {"documents": self.size, "added": len(self._added), "vocabulary": len(self.lexicon),
                     "barrels": len(getattr(self.inverted, "manifest", {}).get("barrels", [])),
                     "categories": CATEGORIES, "category_counts": counts}
+        # Read outside the lock: the timers have their own locks and memory is per process.
+        data["performance"] = {
+            "memory_mb": process_memory_mb(),
+            "load_seconds": round(self.load_seconds, 2),            # time to open the index at start-up
+            "uptime_seconds": round(time.time() - self.started_at),
+            "search": self.search_timer.summary(),
+            "suggest": self.suggest_timer.summary(),
+            "last_indexing": self.last_indexing,
+            "semantic_vectors": self.vectors is not None,
+        }
+        return data
 
     def close(self) -> None:
         self.docs.close()

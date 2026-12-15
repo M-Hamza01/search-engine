@@ -151,6 +151,17 @@ class SearchEngineTests(unittest.TestCase):
         self.assertIsNone(self.engine._doc_ids("the"))
         self.assertTrue(self.engine.suggest("of th"))
 
+    def test_stats_report_memory_and_timings(self):
+        self.engine.search("voting")
+        self.engine.suggest("vot")
+        perf = self.engine.stats()["performance"]
+        self.assertGreater(perf["memory_mb"]["current"], 0)
+        self.assertGreaterEqual(perf["memory_mb"]["peak"], perf["memory_mb"]["current"])
+        self.assertGreaterEqual(perf["search"]["count"], 1)
+        self.assertGreaterEqual(perf["suggest"]["count"], 1)
+        self.assertGreater(perf["load_seconds"], 0)
+        self.assertIn("memory_mb", self.engine.search("voting"))
+
     def test_invalid_uploads_are_rejected_without_storing_anything(self):
         size = self.engine.size
         for bad in ([], [{"title": "x"}], [dict(NEW_DOC, category="Poetry")],

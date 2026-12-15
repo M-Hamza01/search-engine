@@ -4,18 +4,23 @@ import {
   Check,
   ChevronDown,
   CircleAlert,
+  Clock,
   CloudUpload,
+  Cpu,
   Database,
   FileJson,
   FilePlus2,
   Files,
   FileText,
+  Gauge,
   Info,
   LibraryBig,
   LoaderCircle,
   PencilLine,
+  Timer,
   Users,
   X,
+  Zap,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
@@ -503,9 +508,63 @@ export function AddContentPage() {
   );
 }
 
+// "3725" seconds -> "1 h 2 min"; short spans in minutes or seconds.
+function formatUptime(seconds: number) {
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}
+
+const ms = (n: number) => (n < 1 ? "<1 ms" : `${n.toLocaleString(undefined, { maximumFractionDigits: 1 })} ms`);
+
 export function AboutPage() {
-  const { stats } = useWorkspace();
+  const { stats, refreshStats } = useWorkspace();
+  // The performance numbers change with every request, so poll while this page is open.
+  useEffect(() => {
+    refreshStats();
+    const timer = window.setInterval(refreshStats, 5000);
+    return () => window.clearInterval(timer);
+  }, [refreshStats]);
   const value = (n?: number) => (stats ? (n ?? 0).toLocaleString() : "–");
+  const perf = stats?.performance;
+  const performance = perf
+    ? [
+        {
+          label: "RAM in use",
+          value: perf.memory_mb.current == null ? "–" : `${Math.round(perf.memory_mb.current)} MB`,
+          detail:
+            perf.memory_mb.peak == null
+              ? "Not reported on this host"
+              : `Peak ${Math.round(perf.memory_mb.peak)} MB (target: 2 GB)`,
+          icon: Cpu,
+        },
+        {
+          label: "Average search time",
+          value: perf.search.count ? ms(perf.search.avg_ms) : "–",
+          detail: perf.search.count
+            ? `${perf.search.count.toLocaleString()} searches, last ${ms(perf.search.last_ms)}`
+            : "No searches yet",
+          icon: Timer,
+        },
+        {
+          label: "Average autocomplete",
+          value: perf.suggest.count ? ms(perf.suggest.avg_ms) : "–",
+          detail: perf.suggest.count
+            ? `${perf.suggest.count.toLocaleString()} keystrokes, target under 100 ms`
+            : "No suggestions yet",
+          icon: Zap,
+        },
+        {
+          label: "Last indexing",
+          value: perf.last_indexing ? ms(perf.last_indexing.ms) : "–",
+          detail: perf.last_indexing
+            ? `${perf.last_indexing.documents.toLocaleString()} document${perf.last_indexing.documents === 1 ? "" : "s"} added`
+            : "No uploads since the server started",
+          icon: Gauge,
+        },
+      ]
+    : [];
   const metrics = [
     {
       label: "Indexed documents",
@@ -561,6 +620,30 @@ export function AboutPage() {
           </article>
         ))}
       </div>
+      {performance.length > 0 && (
+        <>
+          <div className="metric-heading">
+            <h2>Live performance</h2>
+            <p>
+              <Clock size={13} /> Up {formatUptime(perf!.uptime_seconds)} · index opened in{" "}
+              {perf!.load_seconds.toFixed(2)} s · semantic vectors{" "}
+              {perf!.semantic_vectors ? "loaded" : "not loaded"} · refreshes every 5 s
+            </p>
+          </div>
+          <div className="metric-grid">
+            {performance.map(({ label, value, detail, icon: Icon }) => (
+              <article className="metric-card" key={label}>
+                <span className="aside-icon">
+                  <Icon size={20} />
+                </span>
+                <h2>{label}</h2>
+                <strong>{value}</strong>
+                <p>{detail}</p>
+              </article>
+            ))}
+          </div>
+        </>
+      )}
       <div className="about-notes">
         <section className="aside-card">
           <h2>Dataset &amp; sources</h2>

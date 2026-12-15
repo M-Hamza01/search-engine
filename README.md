@@ -311,7 +311,7 @@ cd frontend && pnpm install && pnpm dev              # http://localhost:5173, /a
 | GET | `/api/documents/<id>` | One document |
 | POST | `/api/documents` | Add one document or an array (`title`, `content`, `category` required) |
 | GET | `/api/suggest?q=` | Completions for the last word typed |
-| GET | `/api/stats` | Document count, vocabulary size, barrels, categories |
+| GET | `/api/stats` | Document count, vocabulary size, barrels, categories, and live performance: RAM (current/peak), startup time, uptime, average/last search and autocomplete times, last indexing time |
 
 ## Deployment
 
