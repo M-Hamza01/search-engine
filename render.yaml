@@ -5,7 +5,8 @@ services:
     name: unisearch-api
     runtime: python
     plan: free
-    buildCommand: python -m indexer.build_index --input data/arxiv_subset_75k.jsonl --out index_data
+    # --glove adds the bundled GloVe subset (12.5 MB) so semantic search finds related words.
+    buildCommand: python -m indexer.build_index --input data/arxiv_subset_75k.jsonl --out index_data --glove data/glove_subset.txt.gz
     startCommand: python -m indexer.server --index-dir index_data
     healthCheckPath: /api/health
     envVars:

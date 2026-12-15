@@ -15,6 +15,7 @@ Output (in the index folder):
 """
 
 import argparse
+import gzip
 import heapq
 import io
 import math
@@ -45,10 +46,14 @@ def doc_freqs(index_dir: str) -> dict:
 
 
 def _glove_lines(path: str, member: str) -> Iterator[str]:
-    """Lines of a GloVe text file, read straight out of the zip if given one."""
+    """Lines of a GloVe text file, read straight out of the zip if given one.  A ``.gz`` file
+    is the small subset that tools/make_glove_subset.py writes for deployment."""
     if path.endswith(".zip"):
         with zipfile.ZipFile(path) as z, z.open(member) as f:
             yield from io.TextIOWrapper(f, encoding="utf-8")
+    elif path.endswith(".gz"):
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            yield from f
     else:
         with open(path, encoding="utf-8") as f:
             yield from f

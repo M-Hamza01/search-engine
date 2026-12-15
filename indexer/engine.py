@@ -199,7 +199,7 @@ class SearchEngine:
         self._added_postings = {}                # word_id -> postings of uploaded docs only
         self._sorted_words = []                  # alphabetical lexicon, binary-searched by autocomplete
         self._n_sorted = 0                       # lexicon ids below this are in _sorted_words
-        self._stems = None                       # built lazily for semantic search
+        self._stems = {}                         # stem -> word ids, for semantic word forms
         vectors_path = path(config.SEMANTIC_VECTORS_FILE)
         self.vectors = WordVectors(index_dir) if os.path.exists(vectors_path) else None
 
@@ -267,9 +267,12 @@ class SearchEngine:
             for w in new:
                 if "." not in w:                 # category tokens such as "cs.gt" are not offered
                     insort(self._sorted_words, w)
+        # Word-form groups for semantic search ("network" / "networks" / "networking" share
+        # a stem).  Filled here for every new word, so no query ever pays to build them.
+        for wid, w in enumerate(new, self._n_sorted):
+            if "." not in w and not w.isdigit():
+                self._stems.setdefault(stem(w), []).append(wid)
         self._n_sorted += len(new)
-        if new:
-            self._stems = None                   # semantic word groups are rebuilt on next use
 
     def _postings(self, word_id: int) -> list:
         """Postings of a word from the on-disk barrels joined with those of uploaded documents."""
@@ -348,11 +351,6 @@ class SearchEngine:
     # ----------------------------------------------------------------- search
     def _variants(self, word: str) -> list:
         """Other forms of ``word`` in the lexicon, most frequent (lowest id) first."""
-        if self._stems is None:
-            self._stems = {}
-            for wid, w in enumerate(self.lexicon.id_to_word):
-                if "." not in w and not w.isdigit():
-                    self._stems.setdefault(stem(w), []).append(wid)
         ids = self._stems.get(stem(word), [])
         return [self.lexicon.id_to_word[i] for i in ids if self.lexicon.id_to_word[i] != word][:MAX_VARIANTS]
 

@@ -3,7 +3,10 @@
     python -m indexer.server                                  # sample index, port 8000
     python -m indexer.server --index-dir index_data --port 8000
 
-If the index folder has no index yet, it is built first from ``--data``.
+If the index folder has no index yet, it is built first from ``--data``.  If the index has
+no word vectors, they are added from ``--glove`` (by default the GloVe subset bundled in
+``data/glove_subset.txt.gz``), so semantic search also finds words close in meaning on a
+host such as Render, whatever build command it was given.
 
 Endpoints
     GET  /api/health
@@ -23,6 +26,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from .build_index import build
+from .embeddings import build_vectors
 from .engine import SearchEngine
 
 MAX_BODY = 6 * 1024 * 1024                  # the web app limits uploads to 5 MB
@@ -125,15 +129,22 @@ def main(argv=None):
     ap.add_argument("--index-dir", default=os.path.join(here, "index_data_sample"))
     ap.add_argument("--data", default=os.path.join(here, "data", "sample_arxiv.jsonl"),
                     help="corpus used to build the index when the index folder is empty")
+    ap.add_argument("--glove", default=os.path.join(here, "data", "glove_subset.txt.gz"),
+                    help="GloVe vectors added to an index that has none ('' to skip)")
     # hosts such as Render pass the port in $PORT and need HOST=0.0.0.0
     ap.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
     args = ap.parse_args(argv)
 
     # First start on a fresh host (e.g. Render): build the index from the bundled corpus.
+    glove = args.glove if args.glove and os.path.exists(args.glove) else None
     if not os.path.exists(os.path.join(args.index_dir, config.LEXICON_FILE)):
         print("No index in %s - building it from %s ..." % (args.index_dir, args.data), flush=True)
-        build(args.data, args.index_dir)
+        build(args.data, args.index_dir, glove_path=glove)
+    elif glove and not os.path.exists(os.path.join(args.index_dir, config.SEMANTIC_VECTORS_FILE)):
+        # Without vectors semantic search only matches word forms; adding them takes ~2 s.
+        print("Adding word vectors from %s ..." % glove, flush=True)
+        print(build_vectors(args.index_dir, glove), flush=True)
     server = make_server(args.index_dir, args.host, args.port)
     print("UniSearch API: %d documents, listening on http://%s:%d"
           % (server.RequestHandlerClass.engine.size, args.host, args.port), flush=True)

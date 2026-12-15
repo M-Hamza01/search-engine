@@ -269,6 +269,12 @@ python -m indexer.embeddings --glove embeddings/glove.6B.zip --index-dir index_d
 python -m indexer.search --index-dir index_data --semantic tumour growth
 ```
 
+The repository also includes `data/glove_subset.txt.gz` (12.5 MB): only the 54,257 vectors the
+75k index keeps, rounded to 4 decimals, in GloVe's text format. It gives the same neighbours as
+the full file (similarities differ by at most 0.00005) and is what the deployed API uses, so
+`--glove data/glove_subset.txt.gz` works without the download. It is regenerated with
+`python tools/make_glove_subset.py --index-dir index_data` after a build with the full GloVe file.
+
 Example on the 75,000-document index. The exact query only finds the British spelling; semantic
 search also brings in papers that write "tumor":
 
@@ -318,14 +324,15 @@ cd frontend && pnpm install && pnpm dev              # http://localhost:5173, /a
 **Backend on Render.** `render.yaml` is a Render Blueprint (New → Blueprint → pick this repo).
 Or create a Python Web Service by hand with:
 
-- Build command: `python -m indexer.build_index --input data/arxiv_subset_75k.jsonl --out index_data`
+- Build command: `python -m indexer.build_index --input data/arxiv_subset_75k.jsonl --out index_data --glove data/glove_subset.txt.gz`
 - Start command: `python -m indexer.server --index-dir index_data`
 - Environment: `PYTHON_VERSION=3.12.0`, `HOST=0.0.0.0`, `CORS_ORIGIN=https://<your-app>.vercel.app`
 - Health check path: `/api/health`
 
 The build takes 1–2 minutes and peaks at about 130 MB of memory; the running server uses about
-140 MB, so the free plan is enough. Semantic search then matches word forms only: GloVe vectors
-need the 820 MB download (see above), which is not done on Render. Render's disk is wiped on
+210 MB with the word vectors, so the free plan is enough. Semantic search uses the bundled GloVe
+subset; if the build command leaves out `--glove`, the server adds the vectors itself at start-up
+(about 2 s), so related words are always found. Render's disk is wiped on
 every deploy and restart, so documents uploaded through the web app do not persist there.
 
 **Frontend on Vercel.** Import the repo, set **Root Directory** to `frontend`
