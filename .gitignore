@@ -6,3 +6,12 @@ __pycache__/
 *.pyc
 *.tmp
 embeddings/
+
+# web app (frontend/)
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+.env
+.env.local
+.vercel
