@@ -69,8 +69,11 @@ class Searcher:
         for word_id, weight in self.query_terms(query, semantic).items():
             postings = self.inverted.postings(word_id)
             df = len(postings)
+            # idf: a word found in few documents says more about them than a common one.
             idf = weight * math.log(1 + (n - df + 0.5) / (df + 0.5))
             for doc_id, t, a, ab, c, _pos in postings:
+                # tf' = field-weighted count; BM25 saturates it (the 10th repeat adds little)
+                # and divides by relative document length (long abstracts do not win by size).
                 tf = w[0] * t + w[1] * a + w[2] * ab + w[3] * c
                 norm = k1 * (1 - b + b * lengths[doc_id] / avg_len)
                 scores[doc_id] = scores.get(doc_id, 0.0) + idf * tf * (k1 + 1) / (tf + norm)

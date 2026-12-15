@@ -63,6 +63,8 @@ def build_vectors(index_dir: str, glove_path: str, member: str = config.GLOVE_ME
     max_df = config.SEMANTIC_MAX_DF_RATIO * n_docs
 
     vocab, vectors, dims = array("I"), array("f"), None
+    # Stream the 400k GloVe lines and keep only words that are in our lexicon and useful
+    # (see the module docstring); that keeps the vectors at ~20 MB of RAM instead of ~800 MB.
     for line in _glove_lines(glove_path, member):
         word, *values = line.rstrip().split(" ")
         wid = lexicon.get(word)
@@ -73,6 +75,7 @@ def build_vectors(index_dir: str, glove_path: str, member: str = config.GLOVE_ME
             dims = len(vec)
         if len(vec) != dims:
             raise ValueError(f"{glove_path}: vector for {word!r} has {len(vec)} values, expected {dims}")
+        # Store unit-length vectors: cosine similarity is then just a dot product at query time.
         norm = math.sqrt(sum(v * v for v in vec)) or 1.0
         vocab.append(wid)
         vectors.extend(v / norm for v in vec)
@@ -108,6 +111,8 @@ class WordVectors:
         if key not in self._cache:
             best = []
             if rows:
+                # The query's meaning = the normalised sum of its word vectors; then one dot
+                # product per stored word gives every word's cosine similarity to the query.
                 centre = [sum(col) for col in zip(*(self.rows[i] for i in rows))]
                 norm = math.sqrt(_dot(centre, centre)) or 1.0
                 sims = list(map(_dot, repeat([v / norm for v in centre]), self.rows))  # loop runs in C

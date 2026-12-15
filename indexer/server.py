@@ -30,6 +30,8 @@ MAX_BODY = 6 * 1024 * 1024                  # the web app limits uploads to 5 MB
 CORS_ORIGIN = os.environ.get("CORS_ORIGIN", "*")
 
 
+# ThreadingHTTPServer answers every request on its own thread, so a slow request (or an upload
+# being indexed) never stops other users' searches; SearchEngine does its own locking.
 class ApiHandler(BaseHTTPRequestHandler):
     engine: SearchEngine = None              # set per server by make_server
 
@@ -67,7 +69,7 @@ class ApiHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
-        q = {k: v[-1] for k, v in parse_qs(url.query).items()}
+        q = {k: v[-1] for k, v in parse_qs(url.query).items()}     # last value wins for repeated keys
         e = self.engine
 
         def route():
@@ -75,9 +77,9 @@ class ApiHandler(BaseHTTPRequestHandler):
                 return 200, {"ok": True}
             if url.path == "/api/stats":
                 return 200, e.stats()
-            if url.path == "/api/suggest":
+            if url.path == "/api/suggest":       # autocomplete: called on every keystroke
                 return 200, {"suggestions": e.suggest(q.get("q", "")[:200])}
-            if url.path == "/api/search":
+            if url.path == "/api/search":        # query lengths are capped so one request stays cheap
                 page = q.get("page", "1")
                 return 200, e.search(
                     q.get("q", "")[:500], semantic=q.get("semantic") == "1",
@@ -95,6 +97,8 @@ class ApiHandler(BaseHTTPRequestHandler):
         def route():
             if urlsplit(self.path).path != "/api/documents":
                 return 404, {"error": "Unknown endpoint."}
+            # Uploads (JSON file, text file and the manual form all arrive here as JSON).
+            # The size is checked before reading the body, so a huge request is refused unread.
             length = int(self.headers.get("Content-Length") or 0)
             if not 0 < length <= MAX_BODY:
                 raise ValueError("The upload must contain between 1 byte and 6 MB of JSON.")
@@ -126,6 +130,7 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
     args = ap.parse_args(argv)
 
+    # First start on a fresh host (e.g. Render): build the index from the bundled corpus.
     if not os.path.exists(os.path.join(args.index_dir, config.LEXICON_FILE)):
         print("No index in %s - building it from %s ..." % (args.index_dir, args.data), flush=True)
         build(args.data, args.index_dir)

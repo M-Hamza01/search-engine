@@ -103,7 +103,7 @@ python -m unittest discover -s tests -v
 Expected result:
 
 ```text
-Ran 54 tests
+Ran 56 tests
 OK
 ```
 
@@ -333,6 +333,22 @@ every deploy and restart, so documents uploaded through the web app do not persi
 environment variable `VITE_API_URL=https://<your-service>.onrender.com`. Redeploy after changing it,
 because Vite bakes it into the bundle. Then set `CORS_ORIGIN` on Render to the Vercel URL.
 
+## PRD checklist
+
+| Requirement | Where |
+|---|---|
+| Dataset: 45k–150k items, median ≥ 100 words, ≥ 2 metadata fields in ranking | 75,000 arXiv records (CC0), median 150 words (`build_stats.json`); date and categories feed the ranking |
+| Lexicon, forward index, inverted index in files (no database) | `lexicon.py`, `forward_index.py`, `inverted_index.py` |
+| Single- and multi-word (AND) search | `engine.py` `_rank` |
+| Semantic search with GloVe, own matching logic | `embeddings.py` (cosine nearest neighbours), `engine.py` `_related` |
+| Autocomplete, 3–5 suggestions < 100 ms | `engine.py` `suggest` (sorted-list prefix search + phrase counts), `/api/suggest` |
+| Ranking by frequency, position and metadata | BM25 field weights, early-position bonus, recency bonus in `engine.py` |
+| Barrels, only the needed ones loaded | `barrels.py` `BarrelReader` (LRU of 8 barrels) |
+| Dynamic addition: JSON file, text file, manual form | Add Content page in `frontend/`, `POST /api/documents`, `engine.py` `add` |
+| Index updates do not block searches | `engine.py` `_upload_lock` / `_lock` split |
+| Responsive UI with live autocomplete, pagination, add page | `frontend/` |
+| Public deployment | Render (API) + Vercel (web app), see Deployment |
+
 ## Validation
 
 `tests/test_indexing.py` (Stage 2) verifies:
@@ -375,6 +391,22 @@ Search on the 75,000-document index (Python 3.12, warm cache, `Searcher` loaded 
 | tumour detection | 22 ms | 355 ms |
 | neural network training | 41 ms | 361 ms |
 | quantum error correction | 43 ms | 377 ms |
+
+Web-app engine (`indexer/engine.py`) on the same index, measured on Windows, Python 3.12:
+
+| PRD target | Measured |
+|---|---|
+| Single-word query < 500 ms | 16–31 ms for topical words; 210 ms for "the" (in 99 % of documents) |
+| 5-word query < 1.5 s | 8 ms for "deep neural network image classification"; 990 ms worst case ("the of and in a") |
+| Autocomplete < 100 ms per keystroke | 5–45 ms; at most 35 ms over every keystroke of three typed queries |
+| RAM ≤ 2 GB | 209 MB peak with the 75k index, GloVe vectors and searches loaded |
+| New document indexed < 1 min | 1,000 uploaded documents indexed in 0.18 s |
+
+Autocomplete skips words that appear in more than 25 % of documents when it narrows the
+candidate documents, and reads document frequencies from the `"df"` header of a posting line
+instead of decoding the list. Uploads are tokenized outside the search lock and published in
+one short step, so searches keep running while documents are being indexed (tested in
+`tests/test_engine.py`).
 
 With `--glove`, the vector pass keeps 54,257 of the 228,294 lexicon words (100 dimensions, 21.7 MB).
 
