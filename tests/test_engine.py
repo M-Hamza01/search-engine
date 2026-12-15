@@ -115,6 +115,53 @@ class SearchEngineTests(unittest.TestCase):
         self.assertEqual(reopened.document(engine.size - 1)["department"], "Zoology")
         reopened.close()
 
+    def test_upload_does_not_block_searches(self):
+        # PRD: "index updates must not block searches". Hold an upload inside its slow
+        # indexing step and check that a search and a suggestion still finish meanwhile.
+        folder = os.path.join(self._tmp.name, "nonblocking")
+        shutil.copytree(self.base, folder)
+        engine = SearchEngine(folder)
+        inside, release = threading.Event(), threading.Event()
+        analyze = engine._analyze
+
+        def slow_analyze(rec):
+            inside.set()
+            release.wait(5)
+            return analyze(rec)
+
+        with mock.patch.object(engine, "_analyze", slow_analyze):
+            upload = threading.Thread(target=engine.add, args=([NEW_DOC],))
+            upload.start()
+            self.assertTrue(inside.wait(5))
+            done = []
+            reader = threading.Thread(target=lambda: done.append(
+                (engine.search("voting")["total"], engine.suggest("vot"))))
+            reader.start()
+            reader.join(2)
+            self.assertTrue(done, "search was blocked by the running upload")
+            self.assertEqual(engine.search("quokka")["total"], 0)   # not published yet
+            release.set()
+            upload.join(5)
+        self.assertEqual(engine.search("quokka")["total"], 1)
+        engine.close()
+
+    def test_suggestions_stay_fast_for_common_words(self):
+        # Words in most documents ("the", "of") are skipped as filters, so no keystroke
+        # has to decode a posting list that covers the whole corpus.
+        self.assertIsNone(self.engine._doc_ids("the"))
+        self.assertTrue(self.engine.suggest("of th"))
+
+    def test_stats_report_memory_and_timings(self):
+        self.engine.search("voting")
+        self.engine.suggest("vot")
+        perf = self.engine.stats()["performance"]
+        self.assertGreater(perf["memory_mb"]["current"], 0)
+        self.assertGreaterEqual(perf["memory_mb"]["peak"], perf["memory_mb"]["current"])
+        self.assertGreaterEqual(perf["search"]["count"], 1)
+        self.assertGreaterEqual(perf["suggest"]["count"], 1)
+        self.assertGreater(perf["load_seconds"], 0)
+        self.assertIn("memory_mb", self.engine.search("voting"))
+
     def test_invalid_uploads_are_rejected_without_storing_anything(self):
         size = self.engine.size
         for bad in ([], [{"title": "x"}], [dict(NEW_DOC, category="Poetry")],

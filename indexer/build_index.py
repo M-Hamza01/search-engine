@@ -54,6 +54,8 @@ def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
     with DocStoreWriter(path(config.DOCS_FILE), path(config.DOCS_OFFSETS_FILE)) as docs, \
             ForwardIndexWriter(path(config.FORWARD_FILE)) as forward:
         for doc in iter_documents(input_path, limit=limit, stats=skip_stats):
+            # One document at a time: tokenize it, give new words lexicon ids, and write its
+            # stored record and forward-index line straight to disk.
             n_tokens, entries = analyze_document(doc, lexicon)
             docs.add(doc, n_tokens)
             doc_lengths.append(n_tokens)
@@ -67,12 +69,15 @@ def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
     t1 = time.perf_counter()
 
     # ---------------- pass 2: inverted index
+    # The forward index (doc -> words) is turned into word -> docs with an external sort-merge,
+    # so memory depends on batch_docs, not on the size of the corpus.
     inv = build_inverted_index(path(config.FORWARD_FILE), path(config.INVERTED_FILE),
                                path(config.INVERTED_OFFSETS_FILE), vocab_size=len(lexicon),
                                batch_docs=batch_docs, tmp_dir=out_dir)
     t2 = time.perf_counter()
 
     # ---------------- pass 3: barrels (barrel_bytes=0 skips this step)
+    # The inverted index is cut into ~8 MB files by word-id range; queries open only the ones they need.
     barrels = build_barrels(out_dir, barrel_bytes)["starts"] if barrel_bytes else []
 
     # ---------------- pass 4: word vectors for semantic search (optional)
@@ -81,6 +86,8 @@ def build(input_path: str, out_dir: str, limit=None, batch_docs: int = 5000,
             os.remove(path(name))           # vectors of an older build point at stale word ids
     semantic = build_vectors(out_dir, glove_path) if glove_path else {}
 
+    # Written to build_stats.json: proves the dataset requirements (document count, median
+    # words per item) and records build times and file sizes for the report.
     stats = {
         "input": os.path.abspath(input_path),
         "documents": n_docs,

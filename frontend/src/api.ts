@@ -27,6 +27,21 @@ export type SearchResponse = {
   terms: string[]; // related word forms used by semantic search
   partial: boolean; // true when no document had every word, so any word was accepted
   elapsed: number; // seconds spent in the engine
+  memory_mb: number | null; // RAM the search server uses right now
+};
+
+// Running count, average and latest duration of one kind of request.
+export type Timing = { count: number; avg_ms: number; last_ms: number };
+
+// Live numbers measured by the server since it started (see SearchEngine.stats).
+export type Performance = {
+  memory_mb: { current: number | null; peak: number | null };
+  load_seconds: number; // time to open the index at start-up
+  uptime_seconds: number;
+  search: Timing;
+  suggest: Timing; // autocomplete, one request per keystroke
+  last_indexing: { documents: number; ms: number } | null; // latest upload
+  semantic_vectors: boolean; // GloVe vectors loaded
 };
 
 export type Stats = {
@@ -36,6 +51,7 @@ export type Stats = {
   barrels: number;
   categories: string[];
   category_counts: Record<string, number>;
+  performance: Performance;
 };
 
 export type NewDocument = {

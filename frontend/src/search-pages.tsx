@@ -396,7 +396,10 @@ export function ResultsPage() {
               <>
                 About <strong>{result.total.toLocaleString()}</strong>{" "}
                 {result.total === 1 ? "result" : "results"}{" "}
-                <span>({result.elapsed < 0.01 ? "<0.01" : result.elapsed.toFixed(2)} seconds)</span>
+                <span>
+                  ({result.elapsed < 0.01 ? "<0.01" : result.elapsed.toFixed(2)} seconds
+                  {result.memory_mb != null && ` · ${Math.round(result.memory_mb)} MB RAM`})
+                </span>
                 {query && (
                   <>
                     {" "}

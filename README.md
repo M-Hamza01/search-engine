@@ -103,7 +103,7 @@ python -m unittest discover -s tests -v
 Expected result:
 
 ```text
-Ran 54 tests
+Ran 56 tests
 OK
 ```
 
@@ -269,6 +269,12 @@ python -m indexer.embeddings --glove embeddings/glove.6B.zip --index-dir index_d
 python -m indexer.search --index-dir index_data --semantic tumour growth
 ```
 
+The repository also includes `data/glove_subset.txt.gz` (12.5 MB): only the 54,257 vectors the
+75k index keeps, rounded to 4 decimals, in GloVe's text format. It gives the same neighbours as
+the full file (similarities differ by at most 0.00005) and is what the deployed API uses, so
+`--glove data/glove_subset.txt.gz` works without the download. It is regenerated with
+`python tools/make_glove_subset.py --index-dir index_data` after a build with the full GloVe file.
+
 Example on the 75,000-document index. The exact query only finds the British spelling; semantic
 search also brings in papers that write "tumor":
 
@@ -311,27 +317,44 @@ cd frontend && pnpm install && pnpm dev              # http://localhost:5173, /a
 | GET | `/api/documents/<id>` | One document |
 | POST | `/api/documents` | Add one document or an array (`title`, `content`, `category` required) |
 | GET | `/api/suggest?q=` | Completions for the last word typed |
-| GET | `/api/stats` | Document count, vocabulary size, barrels, categories |
+| GET | `/api/stats` | Document count, vocabulary size, barrels, categories, and live performance: RAM (current/peak), startup time, uptime, average/last search and autocomplete times, last indexing time |
 
 ## Deployment
 
 **Backend on Render.** `render.yaml` is a Render Blueprint (New → Blueprint → pick this repo).
 Or create a Python Web Service by hand with:
 
-- Build command: `python -m indexer.build_index --input data/arxiv_subset_75k.jsonl --out index_data`
+- Build command: `python -m indexer.build_index --input data/arxiv_subset_75k.jsonl --out index_data --glove data/glove_subset.txt.gz`
 - Start command: `python -m indexer.server --index-dir index_data`
 - Environment: `PYTHON_VERSION=3.12.0`, `HOST=0.0.0.0`, `CORS_ORIGIN=https://<your-app>.vercel.app`
 - Health check path: `/api/health`
 
 The build takes 1–2 minutes and peaks at about 130 MB of memory; the running server uses about
-140 MB, so the free plan is enough. Semantic search then matches word forms only: GloVe vectors
-need the 820 MB download (see above), which is not done on Render. Render's disk is wiped on
+210 MB with the word vectors, so the free plan is enough. Semantic search uses the bundled GloVe
+subset; if the build command leaves out `--glove`, the server adds the vectors itself at start-up
+(about 2 s), so related words are always found. Render's disk is wiped on
 every deploy and restart, so documents uploaded through the web app do not persist there.
 
 **Frontend on Vercel.** Import the repo, set **Root Directory** to `frontend`
 (`frontend/vercel.json` sets the Vite build and the rewrite for client-side routes) and add the
 environment variable `VITE_API_URL=https://<your-service>.onrender.com`. Redeploy after changing it,
 because Vite bakes it into the bundle. Then set `CORS_ORIGIN` on Render to the Vercel URL.
+
+## PRD checklist
+
+| Requirement | Where |
+|---|---|
+| Dataset: 45k–150k items, median ≥ 100 words, ≥ 2 metadata fields in ranking | 75,000 arXiv records (CC0), median 150 words (`build_stats.json`); date and categories feed the ranking |
+| Lexicon, forward index, inverted index in files (no database) | `lexicon.py`, `forward_index.py`, `inverted_index.py` |
+| Single- and multi-word (AND) search | `engine.py` `_rank` |
+| Semantic search with GloVe, own matching logic | `embeddings.py` (cosine nearest neighbours), `engine.py` `_related` |
+| Autocomplete, 3–5 suggestions < 100 ms | `engine.py` `suggest` (sorted-list prefix search + phrase counts), `/api/suggest` |
+| Ranking by frequency, position and metadata | BM25 field weights, early-position bonus, recency bonus in `engine.py` |
+| Barrels, only the needed ones loaded | `barrels.py` `BarrelReader` (LRU of 8 barrels) |
+| Dynamic addition: JSON file, text file, manual form | Add Content page in `frontend/`, `POST /api/documents`, `engine.py` `add` |
+| Index updates do not block searches | `engine.py` `_upload_lock` / `_lock` split |
+| Responsive UI with live autocomplete, pagination, add page | `frontend/` |
+| Public deployment | Render (API) + Vercel (web app), see Deployment |
 
 ## Validation
 
@@ -375,6 +398,22 @@ Search on the 75,000-document index (Python 3.12, warm cache, `Searcher` loaded 
 | tumour detection | 22 ms | 355 ms |
 | neural network training | 41 ms | 361 ms |
 | quantum error correction | 43 ms | 377 ms |
+
+Web-app engine (`indexer/engine.py`) on the same index, measured on Windows, Python 3.12:
+
+| PRD target | Measured |
+|---|---|
+| Single-word query < 500 ms | 16–31 ms for topical words; 210 ms for "the" (in 99 % of documents) |
+| 5-word query < 1.5 s | 8 ms for "deep neural network image classification"; 990 ms worst case ("the of and in a") |
+| Autocomplete < 100 ms per keystroke | 5–45 ms; at most 35 ms over every keystroke of three typed queries |
+| RAM ≤ 2 GB | 209 MB peak with the 75k index, GloVe vectors and searches loaded |
+| New document indexed < 1 min | 1,000 uploaded documents indexed in 0.18 s |
+
+Autocomplete skips words that appear in more than 25 % of documents when it narrows the
+candidate documents, and reads document frequencies from the `"df"` header of a posting line
+instead of decoding the list. Uploads are tokenized outside the search lock and published in
+one short step, so searches keep running while documents are being indexed (tested in
+`tests/test_engine.py`).
 
 With `--glove`, the vector pass keeps 54,257 of the 228,294 lexicon words (100 dimensions, 21.7 MB).
 

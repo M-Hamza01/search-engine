@@ -35,6 +35,7 @@ def tokenize(text: str) -> list:
     """Split free text (title / abstract / authors / query) into tokens."""
     if not text:
         return []
+    # Same rules for documents and queries, so a query word always finds its lexicon entry.
     return [t for t in _TOKEN_RE.findall(_fold(text))
             if MIN_TOKEN_LEN <= len(t) <= MAX_TOKEN_LEN]
 

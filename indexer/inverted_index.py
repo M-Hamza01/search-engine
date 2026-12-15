@@ -22,12 +22,23 @@ Memory is bounded by the batch size, not by the corpus size.
 import heapq
 import json
 import os
+import re
 import tempfile
 from array import array
 from typing import Iterator, List, Optional, Tuple
 
 from .config import MISSING_OFFSET
 from .forward_index import iter_forward_index
+
+# Every posting line starts with {"w":<id>,"df":<n>,...}: the document frequency can be read
+# from the first bytes of the line, without decoding a list that may hold 70,000 postings.
+_DF_RE = re.compile(rb'"df":\s*(\d+)')
+
+
+def df_of_line(raw: bytes) -> int:
+    """Document frequency of a raw posting line (falls back to a full decode if ``df`` is absent)."""
+    m = _DF_RE.search(raw, 0, 64)
+    return int(m.group(1)) if m else len(json.loads(raw.decode("utf-8"))["p"])
 
 
 # ------------------------------------------------------------------- build
@@ -125,7 +136,11 @@ class InvertedIndexReader:
         return json.loads(self._f.readline().decode("utf-8"))["p"]
 
     def doc_freq(self, word_id: int) -> int:
-        return len(self.postings(word_id))
+        """Number of documents containing ``word_id``; reads the line but does not decode it."""
+        if not 0 <= word_id < len(self._offsets) or self._offsets[word_id] == MISSING_OFFSET:
+            return 0
+        self._f.seek(self._offsets[word_id])
+        return df_of_line(self._f.readline())
 
     def close(self) -> None:
         self._f.close()

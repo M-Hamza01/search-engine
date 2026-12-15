@@ -118,6 +118,7 @@ class DocStoreWriter:
             "abstract": doc.abstract,
         }
         data = (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        # Remember where this line starts: offsets[doc_id] lets the reader seek straight to it.
         self._offsets.append(self._pos)
         self._f.write(data)
         self._pos += len(data)
@@ -148,6 +149,8 @@ class DocStoreReader:
         return len(self._offsets)
 
     def get(self, doc_id: int) -> dict:
+        """The stored record of ``doc_id``.  Not thread-safe (one shared file handle):
+        the engine calls it while holding its lock."""
         self._f.seek(self._offsets[doc_id])
         return json.loads(self._f.readline().decode("utf-8"))
 
