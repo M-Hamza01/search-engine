@@ -34,8 +34,10 @@ class Lexicon:
         wid = self.word_to_id.get(word)
         if wid is None:
             wid = len(self.id_to_word)
-            self.word_to_id[word] = wid
+            # Append to the list before publishing the id in the dict: a search thread that
+            # finds the word in word_to_id can then always look it up in id_to_word.
             self.id_to_word.append(word)
+            self.word_to_id[word] = wid
         return wid
 
     # ------------------------------------------------------------ persistence

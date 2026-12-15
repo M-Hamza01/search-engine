@@ -56,6 +56,7 @@ from typing import Dict, Iterable, List, Optional
 
 from . import config
 from .config import MISSING_OFFSET
+from .inverted_index import df_of_line
 
 _LINE_PREFIX = b'{"w":'   # every line of inverted_index.jsonl starts like this
 
@@ -380,7 +381,18 @@ class BarrelReader:
         return result
 
     def doc_freq(self, word_id: int) -> int:
-        return len(self.postings(word_id))
+        """Number of documents containing ``word_id``.  Uses the cached list when there is one,
+        otherwise reads the posting line and parses only its ``df`` header (no JSON decode),
+        so asking how common "the" is costs about a millisecond instead of decoding 70k postings."""
+        barrel_id = self.barrel_of(word_id)
+        if barrel_id is None:
+            return 0
+        with self._lock:
+            cached = self._cache.get(word_id)
+            if cached is not None:
+                return len(cached)
+            raw = self._load_barrel(barrel_id).read_line(word_id)
+        return df_of_line(raw) if raw else 0
 
     # --------------------------------------------------------------- bookkeeping
     def loaded_barrel_ids(self) -> List[int]:
