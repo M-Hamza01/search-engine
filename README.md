@@ -40,6 +40,8 @@ The project currently provides:
 ## Repository structure
 
 ```text
+frontend/                  Stage 5: React web app (deployed to Vercel)
+render.yaml                Render Blueprint for the API
 data/
   sample_arxiv.jsonl       Reproducible 402-document test corpus
 indexer/
@@ -53,11 +55,14 @@ indexer/
   lookup.py                Index inspection command-line utility
   embeddings.py            Stage 4: GloVe word vectors and nearest-neighbour search
   search.py                Stage 4: BM25F ranked and semantic search
+  engine.py                Stage 5: query engine behind the web app (filters, paging, uploads)
+  server.py                Stage 5: JSON HTTP API for the web app
   tokenizer.py             Text and category tokenization
 tests/
   test_indexing.py         Stage 2 unit and integration tests
   test_barrels.py          Stage 3 barrel tests
   test_search.py           Stage 4 ranking and semantic search tests
+  test_engine.py           Stage 5 engine and HTTP API tests
 tools/
   benchmark_barrels.py     Lookup time: monolithic index vs barrels
   make_sample_data.py      Deterministic sample-corpus generator
@@ -98,7 +103,7 @@ python -m unittest discover -s tests -v
 Expected result:
 
 ```text
-Ran 38 tests
+Ran 54 tests
 OK
 ```
 
@@ -284,6 +289,49 @@ Because those words get at most half weight, the top results stay relevant, but 
 are largest for spelling variants and plain-language queries. The nearest-neighbour search is
 pure Python and takes about 0.3 s per query, compared with 20–45 ms for exact search.
 
+
+## Web app (Stage 5)
+
+`frontend/` is the UniSearch React + Vite + Tailwind web app. It holds no data: every search,
+document, suggestion and upload goes through the JSON API in `indexer/server.py`
+(standard library only), which uses the query engine in `indexer/engine.py` (BM25 with field
+weights, early-position and recency bonuses, filters, paging, suggestions and runtime uploads).
+
+Run locally (Python 3.9+, Node.js 22, pnpm):
+
+```bash
+python -m indexer.server --index-dir index_data     # http://127.0.0.1:8000 (builds the sample index if none is given)
+cd frontend && pnpm install && pnpm dev              # http://localhost:5173, /api is proxied to the backend
+```
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/health` | Liveness check |
+| GET | `/api/search?q=&semantic=1&category=&department=&from=&to=&sort=newest&page=` | One page of ranked results with category counts |
+| GET | `/api/documents/<id>` | One document |
+| POST | `/api/documents` | Add one document or an array (`title`, `content`, `category` required) |
+| GET | `/api/suggest?q=` | Completions for the last word typed |
+| GET | `/api/stats` | Document count, vocabulary size, barrels, categories |
+
+## Deployment
+
+**Backend on Render.** `render.yaml` is a Render Blueprint (New → Blueprint → pick this repo).
+Or create a Python Web Service by hand with:
+
+- Build command: `python -m indexer.build_index --input data/arxiv_subset_75k.jsonl --out index_data`
+- Start command: `python -m indexer.server --index-dir index_data`
+- Environment: `PYTHON_VERSION=3.12.0`, `HOST=0.0.0.0`, `CORS_ORIGIN=https://<your-app>.vercel.app`
+- Health check path: `/api/health`
+
+The build takes 1–2 minutes and peaks at about 130 MB of memory; the running server uses about
+140 MB, so the free plan is enough. Semantic search then matches word forms only: GloVe vectors
+need the 820 MB download (see above), which is not done on Render. Render's disk is wiped on
+every deploy and restart, so documents uploaded through the web app do not persist there.
+
+**Frontend on Vercel.** Import the repo, set **Root Directory** to `frontend`
+(`frontend/vercel.json` sets the Vite build and the rewrite for client-side routes) and add the
+environment variable `VITE_API_URL=https://<your-service>.onrender.com`. Redeploy after changing it,
+because Vite bakes it into the bundle. Then set `CORS_ORIGIN` on Render to the Vercel URL.
 
 ## Validation
 

@@ -1,0 +1,17 @@
+# Render Blueprint for the search API (New > Blueprint, or copy these settings into a Web Service).
+# The index is built from the bundled 75k corpus during the build (about 1-2 minutes).
+services:
+  - type: web
+    name: unisearch-api
+    runtime: python
+    plan: free
+    buildCommand: python -m indexer.build_index --input data/arxiv_subset_75k.jsonl --out index_data
+    startCommand: python -m indexer.server --index-dir index_data
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0
+      - key: HOST
+        value: 0.0.0.0
+      - key: CORS_ORIGIN
+        value: "*"   # set to your Vercel URL, e.g. https://unisearch.vercel.app
