@@ -1,6 +1,6 @@
-# Search Engine — Stage 2 Indexing, Stage 3 Barrels + Stage 4 Search
+# Search Engine — Indexing, Barrels, Ranked Search and Web App
 
-This repository contains the Stage 2 (indexing), Stage 3 (barrels) and Stage 4 (search) implementations of the CS-250 Data Structures and Algorithms project. It transforms arXiv metadata into the core structures required by the search engine:
+This repository contains the CS-250 Data Structures and Algorithms search engine project: indexing (Stage 2), barrels (Stage 3), ranked and semantic search (Stage 4) and the web app (Stage 5). It transforms arXiv metadata into the core structures required by the search engine:
 
 - a lexicon that assigns a stable integer ID to every term;
 - a forward index that records the terms present in each document;
@@ -35,7 +35,7 @@ The project currently provides:
 - random access to documents and posting lists through binary offset tables;
 - handling and reporting of malformed, invalid, and duplicate records;
 - command-line utilities for building and inspecting an index; and
-- 22 automated tests covering individual components and end-to-end consistency.
+- 69 automated tests covering individual components and end-to-end consistency.
 
 ## Repository structure
 
@@ -103,7 +103,7 @@ python -m unittest discover -s tests -v
 Expected result:
 
 ```text
-Ran 56 tests
+Ran 69 tests
 OK
 ```
 
