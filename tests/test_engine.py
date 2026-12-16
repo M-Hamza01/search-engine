@@ -159,7 +159,7 @@ class SearchEngineTests(unittest.TestCase):
         self.assertGreaterEqual(perf["memory_mb"]["peak"], perf["memory_mb"]["current"])
         self.assertGreaterEqual(perf["search"]["count"], 1)
         self.assertGreaterEqual(perf["suggest"]["count"], 1)
-        self.assertGreater(perf["load_seconds"], 0)
+        self.assertGreaterEqual(perf["load_seconds"], 0)  # can round to 0.0 on small indexes
         self.assertIn("memory_mb", self.engine.search("voting"))
 
     def test_invalid_uploads_are_rejected_without_storing_anything(self):
